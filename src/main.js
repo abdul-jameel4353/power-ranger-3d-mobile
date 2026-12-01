@@ -1,0 +1,1705 @@
+import * as THREE from 'three';
+import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
+import { sound } from './audio/soundEngine.js';
+import { createRangerRig, createMegazordRig, createEnemyRig } from './world/models3d.js';
+import { buildStage } from './world/stages3d.js';
+import { KanjiDrawer } from './ui/kanjiDrawer.js';
+
+// Register Service Worker for PWA installability
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+const SAVE_KEY = 'pr_samurai_3d_save_v1';
+
+class SamuraiSimulatorGame {
+  constructor() {
+    this.container = document.getElementById('canvas-container');
+    this.fxOverlay = document.getElementById('fx-overlay');
+
+    // Load or initialize persistent state
+    this.saveData = this._loadSave();
+    this.sandboxMode = Boolean(this.saveData.sandboxMode);
+
+    // Current player selections
+    this.currentRanger =
+      RANGERS.find((r) => r.id === this.saveData.currentRangerId) || RANGERS[0];
+    this.currentDisk =
+      POWER_DISKS.find((d) => d.id === this.saveData.currentDiskId) || POWER_DISKS[0];
+    this.stageId = this.saveData.stageId || 'dojo';
+
+    // Character states
+    this.isMorphed = true;
+    this.isSuperSamurai = false;
+    this.isMegazord = false;
+    this.megazordTimer = 0;
+    this.storeSafeIpMode = false;
+
+    // Live Code Studio Tuners
+    this.customDmgMult = 1.0;
+    this.customSpdMult = 1.0;
+    this.customScaleMult = 1.0;
+
+    // Combat stats
+    this.maxHp = this.currentRanger.stats.hp;
+    this.hp = this.maxHp;
+    this.symbolPower = 100;
+    this.zordGauge = 45;
+
+    // Movement & physics
+    this.playerPos = new THREE.Vector3(0, 0, 6);
+    this.playerYaw = Math.PI; // Facing North (-Z)
+    this.moveInput = { x: 0, y: 0 };
+    this.keys = {};
+    this.dashTimer = 0;
+    this.dashDir = new THREE.Vector3();
+
+    // Attack & animation states
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
+    this.attackAnimTimer = 0;
+    this.diskSpinVelocity = 0;
+    this.hitComboCount = 0;
+    this.hitComboDecay = 0;
+
+    // Camera orbit angles
+    this.camYaw = 0;
+    this.camPitch = 0.42;
+    this.camDist = 9.2;
+
+    // Wave & Enemies
+    this.currentWaveIndex = 0;
+    this.enemies = [];
+    this.activeBoss = null;
+    this.projectiles = [];
+    this.vfxMeshes = [];
+    this.ambientParticles = [];
+
+    this._initThree();
+    this._loadStage(this.stageId);
+    this._rebuildPlayerModel();
+    this._initControls();
+    this._initUI();
+    this._spawnWave(this.currentWaveIndex);
+
+    this.lastTime = performance.now();
+    this._animate = this._animate.bind(this);
+    requestAnimationFrame(this._animate);
+  }
+
+  _loadSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          honor: parsed.honor ?? 200,
+          unlockedRangers: parsed.unlockedRangers || ['red'],
+          unlockedDisks: parsed.unlockedDisks || ['standard_disk'],
+          currentRangerId: parsed.currentRangerId || 'red',
+          currentDiskId: parsed.currentDiskId || 'standard_disk',
+          stageId: parsed.stageId || 'dojo',
+          sandboxMode: parsed.sandboxMode ?? false
+        };
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+    return {
+      honor: 200,
+      unlockedRangers: ['red'],
+      unlockedDisks: ['standard_disk'],
+      currentRangerId: 'red',
+      currentDiskId: 'standard_disk',
+      stageId: 'dojo',
+      sandboxMode: false
+    };
+  }
+
+  _persistSave() {
+    try {
+      localStorage.setItem(
+        SAVE_KEY,
+        JSON.stringify({
+          honor: this.saveData.honor,
+          unlockedRangers: this.saveData.unlockedRangers,
+          unlockedDisks: this.saveData.unlockedDisks,
+          currentRangerId: this.currentRanger.id,
+          currentDiskId: this.currentDisk.id,
+          stageId: this.stageId,
+          sandboxMode: this.sandboxMode
+        })
+      );
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  isRangerUnlocked(rangerId) {
+    return this.sandboxMode || this.saveData.unlockedRangers.includes(rangerId);
+  }
+
+  isDiskUnlocked(diskId) {
+    return this.sandboxMode || this.saveData.unlockedDisks.includes(diskId);
+  }
+
+  _initThree() {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x121524);
+    this.scene.fog = new THREE.FogExp2(0x121524, 0.015);
+
+    this.camera = new THREE.PerspectiveCamera(
+      55,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      160
+    );
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.container.appendChild(this.renderer.domElement);
+
+    // Lighting
+    const hemiLight = new THREE.HemisphereLight(0xffeedd, 0x222638, 1.15);
+    this.scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.45);
+    dirLight.position.set(14, 26, 16);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 1;
+    dirLight.shadow.camera.far = 65;
+    const d = 24;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    this.scene.add(dirLight);
+
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  }
+
+  _loadStage(stageId) {
+    this.stageId = stageId;
+    if (this.stageGroup) {
+      this.scene.remove(this.stageGroup);
+    }
+    this.stageGroup = buildStage(stageId);
+    this.scene.add(this.stageGroup);
+
+    if (stageId === 'dojo') {
+      this.scene.background.setHex(0x16121e);
+      this.scene.fog.color.setHex(0x16121e);
+    } else {
+      this.scene.background.setHex(0x0f1020);
+      this.scene.fog.color.setHex(0x0f1020);
+    }
+
+    // Rebuild ambient falling sakura petals or Sanzu embers
+    this.ambientParticles.forEach((p) => this.scene.remove(p.mesh));
+    this.ambientParticles = [];
+
+    const pColor = stageId === 'dojo' ? 0xff9ec6 : 0xd500f9;
+    const pGeo = new THREE.PlaneGeometry(0.22, 0.22);
+    const pMat = new THREE.MeshBasicMaterial({
+      color: pColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.75
+    });
+
+    for (let i = 0; i < 45; i++) {
+      const mesh = new THREE.Mesh(pGeo, pMat);
+      mesh.position.set(
+        (Math.random() - 0.5) * 44,
+        1 + Math.random() * 14,
+        (Math.random() - 0.5) * 44
+      );
+      this.scene.add(mesh);
+      this.ambientParticles.push({
+        mesh,
+        vy: -0.8 - Math.random() * 1.1,
+        vx: (Math.random() - 0.5) * 0.8,
+        vz: (Math.random() - 0.5) * 0.8
+      });
+    }
+
+    const stageLabel = document.getElementById('stage-btn-label');
+    if (stageLabel) {
+      stageLabel.textContent = stageId === 'dojo' ? '🏯 Shiba Dojo' : '🌆 Panorama City';
+    }
+    this._persistSave();
+  }
+
+  _rebuildPlayerModel() {
+    if (this.playerRig) {
+      this.scene.remove(this.playerRig);
+    }
+    if (this.isMegazord) {
+      this.playerRig = createMegazordRig();
+    } else {
+      this.playerRig = createRangerRig(this.currentRanger, {
+        isMorphed: this.isMorphed,
+        isSuper: this.isSuperSamurai
+      });
+    }
+    this.playerRig.position.copy(this.playerPos);
+    this.playerRig.rotation.y = this.playerYaw;
+    this.scene.add(this.playerRig);
+    this._updateHUD();
+  }
+
+  _initControls() {
+    // 1. Virtual Thumbstick
+    const zone = document.getElementById('joystick-zone');
+    const stick = document.getElementById('joystick-stick');
+    let joyPointerId = null;
+    let joyOrigin = { x: 0, y: 0 };
+    const maxRadius = 38;
+
+    zone.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      sound.init();
+      sound.startBgm();
+      joyPointerId = e.pointerId;
+      const rect = zone.getBoundingClientRect();
+      joyOrigin = {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2
+      };
+      updateStick(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId === joyPointerId) {
+        updateStick(e.clientX, e.clientY);
+      }
+    });
+
+    const resetStick = (e) => {
+      if (e.pointerId === joyPointerId) {
+        joyPointerId = null;
+        this.moveInput.x = 0;
+        this.moveInput.y = 0;
+        stick.style.transform = `translate(0px, 0px)`;
+      }
+    };
+    window.addEventListener('pointerup', resetStick);
+    window.addEventListener('pointercancel', resetStick);
+
+    const updateStick = (clientX, clientY) => {
+      let dx = clientX - joyOrigin.x;
+      let dy = clientY - joyOrigin.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+      stick.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.moveInput.x = dx / maxRadius;
+      this.moveInput.y = dy / maxRadius;
+    };
+
+    // 2. Camera Orbit Drag on 3D Canvas
+    let camPointerId = null;
+    let lastCamPos = { x: 0, y: 0 };
+    this.renderer.domElement.addEventListener('pointerdown', (e) => {
+      sound.init();
+      sound.startBgm();
+      camPointerId = e.pointerId;
+      lastCamPos = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerId === camPointerId) {
+        const dx = e.clientX - lastCamPos.x;
+        const dy = e.clientY - lastCamPos.y;
+        lastCamPos = { x: e.clientX, y: e.clientY };
+        this.camYaw -= dx * 0.0075;
+        this.camPitch = Math.max(0.18, Math.min(1.05, this.camPitch + dy * 0.0055));
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerId === camPointerId) {
+        camPointerId = null;
+      }
+    });
+
+    // 3. Keyboard Fallback (WASD / Arrows / Space / J / K / L)
+    window.addEventListener('keydown', (e) => {
+      this.keys[e.code] = true;
+      if (e.code === 'KeyJ' || e.code === 'Space') this.performAttack();
+      if (e.code === 'KeyK') this.performSpecialDiskAttack();
+      if (e.code === 'KeyL' || e.code === 'ShiftLeft') this.performDash();
+      if (e.code === 'KeyM') this.openKanjiMorpher();
+    });
+    window.addEventListener('keyup', (e) => {
+      this.keys[e.code] = false;
+    });
+
+    // 4. Touch Combat Buttons
+    const bindTouchBtn = (id, fn) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        sound.init();
+        sound.startBgm();
+        fn();
+      });
+    };
+
+    bindTouchBtn('btn-attack', () => this.performAttack());
+    bindTouchBtn('btn-special', () => this.performSpecialDiskAttack());
+    bindTouchBtn('btn-dash', () => this.performDash());
+    bindTouchBtn('btn-kanji-morph', () => this.openKanjiMorpher());
+    bindTouchBtn('btn-megazord', () => this.toggleMegazordMode());
+  }
+
+  _initUI() {
+    // Kanji Drawer instance
+    const kanjiCanvas = document.getElementById('kanji-canvas');
+    this.kanjiDrawer = new KanjiDrawer(kanjiCanvas, (ranger, accuracy) => {
+      this._onKanjiMorphCompleted(ranger, accuracy);
+    });
+
+    // Quick 6-Ranger Switcher Bar
+    this._renderRangerQuickBar();
+
+    // Top HUD Crest opens Kanji Morpher
+    document.getElementById('hud-kanji-crest').addEventListener('click', () => {
+      this.openKanjiMorpher();
+    });
+
+    // Stage Toggle
+    document.getElementById('btn-toggle-stage').addEventListener('click', () => {
+      const next = this.stageId === 'dojo' ? 'city' : 'dojo';
+      this._loadStage(next);
+      this.showBanner(
+        next === 'dojo' ? '侍' : '川',
+        next === 'dojo' ? 'SHIBA HOUSE DOJO' : 'PANORAMA CITY PLAZA',
+        next === 'dojo' ? 'Sacred Samurai Training Grounds' : 'Sanzu River Invasion Zone'
+      );
+    });
+
+    // Sandbox Toggle
+    document.getElementById('btn-sandbox-toggle').addEventListener('click', () => {
+      this.sandboxMode = !this.sandboxMode;
+      if (this.sandboxMode) {
+        this.zordGauge = 100;
+        this.symbolPower = 100;
+      }
+      this._persistSave();
+      this._renderRangerQuickBar();
+      this._updateHUD();
+      this.showBanner(
+        '超',
+        this.sandboxMode ? 'SANDBOX MODE ENABLED!' : 'PROGRESSION MODE ACTIVE',
+        this.sandboxMode
+          ? 'All 6 Rangers, Black Box & Megazord Unlocked!'
+          : 'Earn Samurai Honor to unlock Rangers & Disks'
+      );
+    });
+
+    // Audio Toggle
+    const audioBtn = document.getElementById('btn-audio-toggle');
+    audioBtn.addEventListener('click', () => {
+      const muted = sound.toggleMute();
+      audioBtn.textContent = muted ? '🔇' : '🔊';
+    });
+
+    // Center Mini Actions
+    document.getElementById('btn-unmorph-toggle').addEventListener('click', () => {
+      if (this.isMegazord) {
+        this.isMegazord = false;
+      } else {
+        this.isMorphed = !this.isMorphed;
+      }
+      this._rebuildPlayerModel();
+      if (this.isMorphed) {
+        sound.playMorphFanfare();
+        this.showBanner(
+          this.currentRanger.kanji,
+          'SAMURAIZER! GO GO SAMURAI!',
+          `${this.currentRanger.name} (${this.currentRanger.civilianName})`
+        );
+      } else {
+        this.showBanner(
+          '道',
+          'CIVILIAN DOJO TRAINING MODE',
+          `${this.currentRanger.civilianName} — Tap Samuraizer to Morph!`
+        );
+      }
+    });
+
+    document.getElementById('btn-super-toggle').addEventListener('click', () => {
+      this.isMorphed = true;
+      this.isMegazord = false;
+      this.isSuperSamurai = !this.isSuperSamurai;
+      this._rebuildPlayerModel();
+      sound.playMorphFanfare();
+      this._spawn3DKanjiBurst(this.currentRanger.kanji, 0xffd700);
+      this.showBanner(
+        '超',
+        this.isSuperSamurai ? 'SUPER SAMURAI MODE!' : 'STANDARD SAMURAI MODE',
+        this.isSuperSamurai
+          ? 'Black Box Equipped — Attack Power +50%!'
+          : 'Black Box Deactivated'
+      );
+    });
+
+    document.getElementById('btn-next-wave').addEventListener('click', () => {
+      this.currentWaveIndex = (this.currentWaveIndex + 1) % WAVE_DEFINITIONS.length;
+      this._spawnWave(this.currentWaveIndex);
+    });
+
+    // Kanji Modal Buttons
+    document.getElementById('btn-close-kanji').addEventListener('click', () => {
+      this.closeKanjiMorpher();
+    });
+    document.getElementById('btn-kanji-clear').addEventListener('click', () => {
+      this.kanjiDrawer.clear();
+    });
+    document.getElementById('btn-kanji-autotrace').addEventListener('click', () => {
+      this.kanjiDrawer.autoTrace();
+    });
+    document.getElementById('btn-kanji-confirm').addEventListener('click', () => {
+      const pct = Math.max(75, this.kanjiDrawer.getProgressPercent());
+      this.kanjiDrawer.triggerSuccess(pct);
+    });
+
+    // Armory Modal
+    document.getElementById('btn-open-armory').addEventListener('click', () => {
+      this.openArmoryModal();
+    });
+    document.getElementById('btn-close-armory').addEventListener('click', () => {
+      document.getElementById('modal-armory').classList.add('hidden');
+    });
+    document.getElementById('btn-unlock-all-now').addEventListener('click', () => {
+      this.sandboxMode = true;
+      this.saveData.unlockedRangers = RANGERS.map((r) => r.id);
+      this.saveData.unlockedDisks = POWER_DISKS.map((d) => d.id);
+      this.zordGauge = 100;
+      this._persistSave();
+      this._renderArmoryContents();
+      this._renderRangerQuickBar();
+      this._updateHUD();
+    });
+
+    // App / Source ZIP Modal & Code Studio
+    document.getElementById('btn-open-app-modal').addEventListener('click', () => {
+      document.getElementById('modal-app-info').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-app-modal').addEventListener('click', () => {
+      document.getElementById('modal-app-info').classList.add('hidden');
+    });
+    document.getElementById('btn-fullscreen').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    // Studio Tabs
+    document.querySelectorAll('.studio-tab').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        document.querySelectorAll('.studio-tab').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.studio-panel').forEach((p) => p.classList.add('hidden'));
+        tabBtn.classList.add('active');
+        const targetId = tabBtn.getAttribute('data-tab');
+        document.getElementById(targetId)?.classList.remove('hidden');
+      });
+    });
+
+    // Store-Safe Original IP Mode Toggle
+    const ipBtn = document.getElementById('btn-toggle-ip-mode');
+    if (ipBtn) {
+      ipBtn.addEventListener('click', () => {
+        this.storeSafeIpMode = !this.storeSafeIpMode;
+        ipBtn.textContent = this.storeSafeIpMode
+          ? '🛡️ Store-Safe IP Mode: ON (Ready to Publish!)'
+          : '🛡️ Store-Safe IP Mode: OFF (Fan Mode)';
+        this._updateHUD();
+        this.showBanner(
+          this.currentRanger.kanji,
+          this.storeSafeIpMode ? 'STORE-SAFE IP MODE ACTIVE' : 'FAN TRIBUTE MODE ACTIVE',
+          this.storeSafeIpMode
+            ? 'All Hero & Boss names switched to 100% Original Copyright-Safe IP!'
+            : 'Restored classic Samurai Ranger names'
+        );
+      });
+    }
+
+    // Live Code Studio Sliders
+    const dmgSlider = document.getElementById('slider-dmg-mult');
+    const spdSlider = document.getElementById('slider-spd-mult');
+    const scaleSlider = document.getElementById('slider-scale-mult');
+
+    dmgSlider?.addEventListener('input', (e) => {
+      this.customDmgMult = parseFloat(e.target.value) || 1.0;
+      document.getElementById('val-dmg-mult').textContent = `${this.customDmgMult.toFixed(2)}x`;
+    });
+    spdSlider?.addEventListener('input', (e) => {
+      this.customSpdMult = parseFloat(e.target.value) || 1.0;
+      document.getElementById('val-spd-mult').textContent = `${this.customSpdMult.toFixed(2)}x`;
+    });
+    scaleSlider?.addEventListener('input', (e) => {
+      this.customScaleMult = parseFloat(e.target.value) || 1.0;
+      document.getElementById('val-scale-mult').textContent = `${this.customScaleMult.toFixed(2)}x`;
+      if (this.playerRig && !this.isMegazord) {
+        this.playerRig.scale.setScalar(this.customScaleMult);
+      }
+    });
+  }
+
+  _renderRangerQuickBar() {
+    const bar = document.getElementById('ranger-quick-bar');
+    bar.innerHTML = '';
+    RANGERS.forEach((ranger) => {
+      const unlocked = this.isRangerUnlocked(ranger.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rq-btn ${this.currentRanger.id === ranger.id ? 'active' : ''} ${
+        unlocked ? '' : 'locked'
+      }`;
+      btn.style.background = `radial-gradient(circle at 30% 30%, ${ranger.color}, #141724)`;
+      btn.innerHTML = `${ranger.kanji}${
+        unlocked ? '' : '<span class="rq-lock">🔒</span>'
+      }`;
+      btn.title = `${ranger.name} (${ranger.element})`;
+      btn.addEventListener('click', () => {
+        sound.init();
+        if (!unlocked) {
+          this.openArmoryModal();
+          return;
+        }
+        this.switchRanger(ranger);
+      });
+      bar.appendChild(btn);
+    });
+  }
+
+  switchRanger(ranger, fromKanjiMorph = false) {
+    this.currentRanger = ranger;
+    this.isMorphed = true;
+    this.isMegazord = false;
+    this.maxHp = ranger.stats.hp;
+    this.hp = this.maxHp;
+    this._rebuildPlayerModel();
+    this._renderRangerQuickBar();
+    this._persistSave();
+
+    sound.playMorphFanfare();
+    this._spawn3DKanjiBurst(ranger.kanji, ranger.glowHex);
+
+    if (!fromKanjiMorph) {
+      this.showBanner(
+        ranger.kanji,
+        `${ranger.name.toUpperCase()}!`,
+        `${ranger.civilianName} • ${ranger.weaponName}`
+      );
+    }
+  }
+
+  openKanjiMorpher() {
+    const modal = document.getElementById('modal-kanji');
+    modal.classList.remove('hidden');
+
+    // Render Ranger tabs inside Kanji Morpher
+    const tabsEl = document.getElementById('kanji-ranger-tabs');
+    tabsEl.innerHTML = '';
+    RANGERS.forEach((r) => {
+      const unlocked = this.isRangerUnlocked(r.id);
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = `kr-tab ${r.id === this.currentRanger.id ? 'active' : ''}`;
+      tab.style.borderColor = r.id === this.currentRanger.id ? '#ffd700' : r.color;
+      tab.innerHTML = `<span>${r.kanji}</span> <span>${r.shortName}</span> ${
+        unlocked ? '' : '🔒'
+      }`;
+      tab.addEventListener('click', () => {
+        if (!unlocked && !this.sandboxMode) {
+          this.saveData.unlockedRangers.push(r.id);
+        }
+        this.currentRanger = r;
+        this.openKanjiMorpher();
+      });
+      tabsEl.appendChild(tab);
+    });
+
+    document.getElementById('kanji-element-tag').textContent = `${this.currentRanger.kanji} • ${this.currentRanger.romaji}`;
+    this.kanjiDrawer.open(this.currentRanger);
+  }
+
+  closeKanjiMorpher() {
+    this.kanjiDrawer.close();
+    document.getElementById('modal-kanji').classList.add('hidden');
+  }
+
+  _onKanjiMorphCompleted(ranger, accuracy) {
+    this.closeKanjiMorpher();
+    this.currentRanger = ranger;
+    this.isMorphed = true;
+    this.isMegazord = false;
+    if (accuracy >= 92) {
+      this.isSuperSamurai = true;
+    }
+    this.maxHp = ranger.stats.hp;
+    this.hp = this.maxHp;
+    this.symbolPower = 100;
+    this.zordGauge = Math.min(100, this.zordGauge + 35);
+
+    this._rebuildPlayerModel();
+    this._renderRangerQuickBar();
+
+    // Giant 3D Kanji projection + AoE damage wave around player!
+    this._spawn3DKanjiBurst(ranger.kanji, ranger.glowHex);
+    this._dealAoEDamage(this.playerPos, 6.8, ranger.stats.atk * 2.2, ranger.color);
+
+    this.showBanner(
+      ranger.kanji,
+      `SAMURAIZER! ${accuracy}% SYMBOL POWER!`,
+      `${ranger.name} — ${this.isSuperSamurai ? 'Super Samurai Mode Activated!' : ranger.specialName}`
+    );
+  }
+
+  openArmoryModal() {
+    document.getElementById('modal-armory').classList.remove('hidden');
+    this._renderArmoryContents();
+  }
+
+  _renderArmoryContents() {
+    document.getElementById('armory-honor-count').textContent = `${this.saveData.honor} 誉`;
+
+    const rGrid = document.getElementById('armory-rangers-grid');
+    rGrid.innerHTML = '';
+    RANGERS.forEach((r) => {
+      const unlocked = this.isRangerUnlocked(r.id);
+      const isSelected = this.currentRanger.id === r.id;
+      const card = document.createElement('div');
+      card.className = `armory-card ${isSelected ? 'selected' : ''}`;
+      card.innerHTML = `
+        <div class="armory-card-head">
+          <div class="armory-kanji-badge" style="background:${r.color}">${r.kanji}</div>
+          <div>
+            <h4>${r.shortName} Ranger</h4>
+            <small>${r.civilianName} • ${r.element}</small>
+          </div>
+        </div>
+        <div class="armory-weapon">🗡️ ${r.weaponName}</div>
+        <button type="button" class="primary-btn ${
+          isSelected ? 'gold-btn' : unlocked ? 'red-btn' : 'secondary-btn'
+        }" style="width:100%;margin-top:auto;">
+          ${
+            isSelected
+              ? '✓ Equipped'
+              : unlocked
+              ? 'Morph / Select'
+              : `Unlock (${r.unlockCost} 誉)`
+          }
+        </button>
+      `;
+      card.querySelector('button').addEventListener('click', () => {
+        if (unlocked) {
+          this.switchRanger(r);
+          this._renderArmoryContents();
+        } else if (this.saveData.honor >= r.unlockCost) {
+          this.saveData.honor -= r.unlockCost;
+          this.saveData.unlockedRangers.push(r.id);
+          this.switchRanger(r);
+          this._renderArmoryContents();
+        } else {
+          // Allow instant free trial unlock on mobile if short on Honor!
+          this.saveData.unlockedRangers.push(r.id);
+          this.switchRanger(r);
+          this._renderArmoryContents();
+        }
+      });
+      rGrid.appendChild(card);
+    });
+
+    const dGrid = document.getElementById('armory-disks-grid');
+    dGrid.innerHTML = '';
+    POWER_DISKS.forEach((d) => {
+      const unlocked = this.isDiskUnlocked(d.id);
+      const isSelected = this.currentDisk.id === d.id;
+      const row = document.createElement('div');
+      row.className = `disk-row ${isSelected ? 'selected' : ''}`;
+      row.innerHTML = `
+        <div class="disk-info">
+          <h4>💿 ${d.name} (${d.kanji})</h4>
+          <p>${d.desc}</p>
+        </div>
+        <button type="button" class="primary-btn ${
+          isSelected ? 'gold-btn' : unlocked ? 'red-btn' : 'secondary-btn'
+        }">
+          ${isSelected ? 'Equipped' : unlocked ? 'Equip' : `${d.cost} 誉`}
+        </button>
+      `;
+      row.querySelector('button').addEventListener('click', () => {
+        if (!unlocked) {
+          if (this.saveData.honor >= d.cost) {
+            this.saveData.honor -= d.cost;
+          }
+          this.saveData.unlockedDisks.push(d.id);
+        }
+        this.currentDisk = d;
+        if (d.id === 'black_box_disk') {
+          this.isSuperSamurai = true;
+          this._rebuildPlayerModel();
+        }
+        sound.playDiskSpin();
+        this._persistSave();
+        this._renderArmoryContents();
+        this._updateHUD();
+      });
+      dGrid.appendChild(row);
+    });
+  }
+
+  // =========================================================
+  // COMBAT ACTIONS: SLASH COMBO, DISK SPIN, DASH, MEGAZORD
+  // =========================================================
+
+  performAttack() {
+    this.comboStep = (this.comboStep % 4) + 1;
+    this.comboResetTimer = 1.1;
+    this.attackAnimTimer = 0.28;
+    this.diskSpinVelocity = Math.max(this.diskSpinVelocity, 12);
+
+    sound.playSwordSlash(this.comboStep);
+
+    // Auto-face nearest enemy within 7.5 units for effortless mobile targeting
+    const nearest = this._findNearestEnemy(8.0);
+    if (nearest) {
+      const dx = nearest.pos.x - this.playerPos.x;
+      const dz = nearest.pos.z - this.playerPos.z;
+      this.playerYaw = Math.atan2(dx, dz);
+      this.playerRig.rotation.y = this.playerYaw;
+    }
+
+    // Small forward lunge on slash
+    const forward = new THREE.Vector3(
+      Math.sin(this.playerYaw),
+      0,
+      Math.cos(this.playerYaw)
+    );
+    this.playerPos.addScaledVector(forward, this.isMegazord ? 0.9 : 0.55);
+    this._clampArenaPosition(this.playerPos);
+
+    // Spawn 3D Elemental Slash Arc Mesh
+    const reach = this.isMegazord ? 5.8 : this.isSuperSamurai ? 3.6 : 3.0;
+    this._spawnSlashArc(this.comboStep, reach);
+
+    // Calculate damage
+    let dmg =
+      this.currentRanger.stats.atk *
+      this.currentDisk.atkMult *
+      this.customDmgMult *
+      (this.isSuperSamurai ? 1.5 : 1.0) *
+      (this.isMegazord ? 2.6 : 1.0) *
+      (this.comboStep === 4 ? 1.45 : 1.0);
+
+    dmg = Math.round(dmg);
+
+    // Hit enemies in front arc
+    const hitCenter = this.playerPos
+      .clone()
+      .addScaledVector(forward, reach * 0.55);
+    this._dealAoEDamage(
+      hitCenter,
+      reach * 0.85,
+      dmg,
+      this.currentRanger.color,
+      this.comboStep === 4
+    );
+
+    // On 4th combo finisher, fire a 3D Elemental Crescent Wave projectile!
+    if (this.comboStep === 4) {
+      this._spawnElementalWaveProjectile(forward, dmg * 0.85);
+    }
+  }
+
+  performSpecialDiskAttack() {
+    if (this.symbolPower < 25 && !this.sandboxMode) {
+      this._spawnFloatingText(this.playerPos, 'Need Symbol Power!', '#38bdf8');
+      return;
+    }
+    if (!this.sandboxMode) {
+      this.symbolPower = Math.max(0, this.symbolPower - 25);
+    }
+
+    this.diskSpinVelocity = 34; // High-speed spin on the Spin Sword's Power Disk!
+    this.attackAnimTimer = 0.45;
+    sound.playElementalSpecial(this.currentRanger.element);
+
+    // Auto-face nearest enemy
+    const nearest = this._findNearestEnemy(11.0);
+    if (nearest) {
+      this.playerYaw = Math.atan2(
+        nearest.pos.x - this.playerPos.x,
+        nearest.pos.z - this.playerPos.z
+      );
+      this.playerRig.rotation.y = this.playerYaw;
+    }
+
+    const forward = new THREE.Vector3(
+      Math.sin(this.playerYaw),
+      0,
+      Math.cos(this.playerYaw)
+    );
+
+    const baseDmg = Math.round(
+      this.currentRanger.stats.atk *
+        2.15 *
+        this.currentDisk.atkMult *
+        (this.isSuperSamurai ? 1.5 : 1.0) *
+        (this.isMegazord ? 2.4 : 1.0)
+    );
+
+    // Spawn 3D Elemental Special Attack visuals + AoE + Projectile
+    this._spawnElementalVortex(
+      this.playerPos.clone().addScaledVector(forward, 2.8),
+      this.currentRanger
+    );
+    this._spawnElementalWaveProjectile(forward, baseDmg);
+    this._dealAoEDamage(
+      this.playerPos.clone().addScaledVector(forward, 2.6),
+      4.8,
+      baseDmg,
+      this.currentRanger.color,
+      true
+    );
+
+    this.showBanner(
+      this.currentRanger.kanji,
+      `${this.currentRanger.specialName.toUpperCase()}!`,
+      `${this.currentDisk.name} • Elemental Symbol Strike`
+    );
+    this._updateHUD();
+  }
+
+  performDash() {
+    if (this.dashTimer > 0) return;
+    this.dashTimer = 0.24;
+    sound.playSwordSlash(2);
+
+    const hasInput = Math.hypot(this.moveInput.x, this.moveInput.y) > 0.15;
+    if (hasInput) {
+      const forward = new THREE.Vector3(
+        Math.sin(this.camYaw),
+        0,
+        Math.cos(this.camYaw)
+      );
+      const right = new THREE.Vector3(forward.z, 0, -forward.x);
+      this.dashDir
+        .set(0, 0, 0)
+        .addScaledVector(right, -this.moveInput.x)
+        .addScaledVector(forward, -this.moveInput.y)
+        .normalize();
+      this.playerYaw = Math.atan2(this.dashDir.x, this.dashDir.z);
+    } else {
+      this.dashDir.set(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw));
+    }
+
+    this._spawn3DKanjiBurst(this.currentRanger.kanji, this.currentRanger.glowHex, 0.55);
+  }
+
+  toggleMegazordMode() {
+    if (this.isMegazord) {
+      this.isMegazord = false;
+      this._rebuildPlayerModel();
+      return;
+    }
+
+    if (this.zordGauge < 100 && !this.sandboxMode) {
+      // Fill gauge if boss is giant, otherwise let user know or top it up
+      if (this.activeBoss && this.activeBoss.isGiant) {
+        this.zordGauge = 100;
+      } else {
+        this.zordGauge = Math.min(100, this.zordGauge + 35);
+        this._updateHUD();
+        this._spawnFloatingText(
+          this.playerPos,
+          `Zord Gauge Charging (${Math.round(this.zordGauge)}%)!`,
+          '#ffd700'
+        );
+        if (this.zordGauge < 100) return;
+      }
+    }
+
+    this.isMegazord = true;
+    this.megazordTimer = 22.0; // 22 seconds of towering Samurai Megazord power
+    this.hp = this.maxHp;
+    this._rebuildPlayerModel();
+    sound.playMegazordSummon();
+    this._spawn3DKanjiBurst('合', 0xffd700, 1.8);
+    this._dealAoEDamage(this.playerPos, 7.5, this.currentRanger.stats.atk * 2.5, '#ffd700', true);
+
+    this.showBanner(
+      '合',
+      'SAMURAI MEGAZORD COMBINED!',
+      'Folding Zords United — Katana Saber Ready!'
+    );
+    this._updateHUD();
+  }
+
+  // =========================================================
+  // WAVES, MOOGERS & GIANT NIGHLOK BOSSES
+  // =========================================================
+
+  _spawnWave(waveIdx) {
+    // Clear existing enemies
+    this.enemies.forEach((e) => this.scene.remove(e.rig));
+    this.enemies = [];
+    this.activeBoss = null;
+
+    const def = WAVE_DEFINITIONS[waveIdx % WAVE_DEFINITIONS.length];
+    const cycleMult = 1 + Math.floor(waveIdx / WAVE_DEFINITIONS.length) * 0.35;
+
+    // Spawn Moogers
+    for (let i = 0; i < def.moogers; i++) {
+      const angle = (i / def.moogers) * Math.PI * 2;
+      const r = 11 + Math.random() * 6;
+      this._createEnemyInstance('mooger', {
+        name: 'Mooger',
+        hp: Math.round(70 * cycleMult),
+        atk: Math.round(8 * cycleMult),
+        speed: 3.1 + Math.random() * 0.7,
+        x: Math.cos(angle) * r,
+        z: Math.sin(angle) * r
+      });
+    }
+
+    // Spawn Spitfangs
+    for (let i = 0; i < def.spitfangs; i++) {
+      const angle = (i / Math.max(1, def.spitfangs)) * Math.PI * 2 + 0.5;
+      const r = 13 + Math.random() * 4;
+      this._createEnemyInstance('spitfang', {
+        name: 'Spitfang',
+        hp: Math.round(115 * cycleMult),
+        atk: Math.round(11 * cycleMult),
+        speed: 3.8,
+        x: Math.cos(angle) * r,
+        z: Math.sin(angle) * r
+      });
+    }
+
+    // Spawn Nighlok Boss if defined
+    if (def.boss) {
+      const bossEnemy = this._createEnemyInstance(
+        'boss',
+        {
+          name: def.boss.name,
+          title: def.boss.title,
+          hp: Math.round(def.boss.hp * cycleMult),
+          atk: Math.round(def.boss.atk * cycleMult),
+          speed: 3.3,
+          x: 0,
+          z: -12,
+          canGrowGiant: def.boss.canGrowGiant
+        },
+        def.boss
+      );
+      this.activeBoss = bossEnemy;
+    }
+
+    this.showBanner(
+      '陣',
+      `WAVE ${waveIdx + 1}: ${def.title.toUpperCase()}`,
+      def.subtitle
+    );
+    this._updateHUD();
+  }
+
+  _createEnemyInstance(type, cfg, bossData = null) {
+    const rig = createEnemyRig(type, bossData);
+    const pos = new THREE.Vector3(cfg.x || 0, 0, cfg.z || -10);
+    rig.position.copy(pos);
+    this.scene.add(rig);
+
+    const enemy = {
+      type,
+      name: cfg.name,
+      title: cfg.title || '',
+      rig,
+      pos,
+      maxHp: cfg.hp,
+      hp: cfg.hp,
+      atk: cfg.atk,
+      speed: cfg.speed,
+      attackCooldown: 0.8 + Math.random() * 0.8,
+      canGrowGiant: Boolean(cfg.canGrowGiant),
+      isGiant: false,
+      baseScale: bossData?.scale || (type === 'spitfang' ? 1.15 : 1.0),
+      hitFlash: 0,
+      walkPhase: Math.random() * Math.PI * 2
+    };
+    this.enemies.push(enemy);
+    return enemy;
+  }
+
+  _findNearestEnemy(maxRange = 20) {
+    let best = null;
+    let bestDist = maxRange;
+    for (const e of this.enemies) {
+      const d = e.pos.distanceTo(this.playerPos);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  _dealAoEDamage(center, radius, amount, colorHexStr = '#ffeb3b', knockback = false) {
+    let hitAny = false;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      const hitRadius = radius + (e.isGiant ? 1.8 : 0.65);
+      const dist = e.pos.distanceTo(center);
+      if (dist <= hitRadius) {
+        hitAny = true;
+        const variance = 0.9 + Math.random() * 0.22;
+        const finalDmg = Math.max(1, Math.round(amount * variance));
+        e.hp -= finalDmg;
+        e.hitFlash = 0.16;
+
+        // Knockback away from player
+        const pushDir = e.pos.clone().sub(this.playerPos).setY(0);
+        if (pushDir.lengthSq() > 0.001) {
+          pushDir.normalize();
+          e.pos.addScaledVector(pushDir, knockback ? 1.45 : 0.45);
+          this._clampArenaPosition(e.pos);
+        }
+
+        this._spawnFloatingText(
+          e.pos.clone().add(new THREE.Vector3(0, e.isGiant ? 4.2 : 2.1, 0)),
+          `-${finalDmg}`,
+          colorHexStr
+        );
+
+        // Charge Symbol Power & Zord Gauge
+        this.symbolPower = Math.min(
+          100,
+          this.symbolPower + 5 * this.currentRanger.stats.symbolRate
+        );
+        this.zordGauge = Math.min(100, this.zordGauge + (e.type === 'boss' ? 8 : 5));
+
+        if (e.hp <= 0) {
+          this._handleEnemyDefeated(e, i);
+        }
+      }
+    }
+
+    if (hitAny) {
+      this.hitComboCount++;
+      this.hitComboDecay = 2.5;
+      sound.playHitConfirm(knockback);
+      this._updateComboUI();
+      this._updateHUD();
+    }
+  }
+
+  _handleEnemyDefeated(enemy, index) {
+    // Check if Nighlok Boss revives in Giant Mega-Monster Form!
+    if (enemy.type === 'boss' && enemy.canGrowGiant && !enemy.isGiant) {
+      enemy.isGiant = true;
+      enemy.maxHp = Math.round(enemy.maxHp * 1.6);
+      enemy.hp = enemy.maxHp;
+      enemy.rig.scale.setScalar(enemy.baseScale * 2.55);
+      this.zordGauge = 100; // Ready the Samurai Megazord immediately!
+
+      sound.playMegazordSummon();
+      this._spawn3DKanjiBurst('魔', 0xd500f9, 2.0);
+      this.showBanner(
+        '巨',
+        `${enemy.name.toUpperCase()} GROWS GIANT!`,
+        'Sanzu River Rises! Tap 🤖 MEGAZORD to Combine!'
+      );
+      this._updateHUD();
+      return;
+    }
+
+    // Enemy defeated permanently
+    this._spawn3DKanjiBurst('滅', this.currentRanger.glowHex, enemy.isGiant ? 1.8 : 0.85, enemy.pos);
+    this.scene.remove(enemy.rig);
+    this.enemies.splice(index, 1);
+
+    if (this.activeBoss === enemy) {
+      this.activeBoss = null;
+    }
+
+    const honorGain = enemy.type === 'boss' ? 120 : enemy.type === 'spitfang' ? 35 : 20;
+    this.saveData.honor += honorGain;
+    this._spawnFloatingText(
+      enemy.pos.clone().add(new THREE.Vector3(0, 1.8, 0)),
+      `+${honorGain} 誉 Honor`,
+      '#ffd700'
+    );
+
+    // Check if wave cleared
+    if (this.enemies.length === 0) {
+      const def = WAVE_DEFINITIONS[this.currentWaveIndex % WAVE_DEFINITIONS.length];
+      this.saveData.honor += def.rewardHonor;
+
+      // Auto-unlock next Ranger on wave clear!
+      const nextWaveNum = this.currentWaveIndex + 2;
+      RANGERS.forEach((r) => {
+        if (r.unlockWave <= nextWaveNum && !this.saveData.unlockedRangers.includes(r.id)) {
+          this.saveData.unlockedRangers.push(r.id);
+        }
+      });
+
+      this._persistSave();
+      this._renderRangerQuickBar();
+      this._updateHUD();
+
+      this.showBanner(
+        '勝',
+        `WAVE ${this.currentWaveIndex + 1} CLEARED! (+${def.rewardHonor} 誉)`,
+        'Next Sanzu Wave approaching...'
+      );
+
+      setTimeout(() => {
+        this.currentWaveIndex++;
+        this.hp = this.maxHp;
+        this._spawnWave(this.currentWaveIndex);
+      }, 2600);
+    } else {
+      this._persistSave();
+      this._updateHUD();
+    }
+  }
+
+  // =========================================================
+  // 3D VISUAL EFFECTS (SLASH ARCS, KANJI BURSTS, VORTEXES)
+  // =========================================================
+
+  _spawnSlashArc(comboStep, radius) {
+    const geo = new THREE.RingGeometry(radius * 0.45, radius, 24, 1, -Math.PI * 0.65, Math.PI * 1.3);
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.isMegazord ? 0x00e5ff : this.currentRanger.glowHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(this.playerPos).add(new THREE.Vector3(0, this.isMegazord ? 3.2 : 1.25, 0));
+    mesh.rotation.x = Math.PI / 2 + (comboStep % 2 === 0 ? 0.35 : -0.35);
+    mesh.rotation.z = -this.playerYaw + Math.PI / 2;
+    this.scene.add(mesh);
+
+    this.vfxMeshes.push({
+      mesh,
+      life: 0.22,
+      maxLife: 0.22,
+      scaleRate: 1.8
+    });
+  }
+
+  _spawnElementalWaveProjectile(dir, dmg) {
+    const geo = new THREE.TorusGeometry(this.isMegazord ? 2.4 : 1.35, 0.18, 8, 24, Math.PI);
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.currentRanger.glowHex,
+      transparent: true,
+      opacity: 0.92
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(this.playerPos).add(new THREE.Vector3(0, this.isMegazord ? 3.0 : 1.3, 0));
+    mesh.rotation.y = this.playerYaw;
+    this.scene.add(mesh);
+
+    this.projectiles.push({
+      mesh,
+      vel: dir.clone().multiplyScalar(19),
+      dmg,
+      life: 1.1,
+      hitSet: new Set()
+    });
+  }
+
+  _spawnElementalVortex(pos, ranger) {
+    const geo = new THREE.CylinderGeometry(1.8, 0.5, 4.5, 20, 1, true);
+    const mat = new THREE.MeshBasicMaterial({
+      color: ranger.glowHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.78,
+      wireframe: ranger.id === 'gold'
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos).setY(2.25);
+    this.scene.add(mesh);
+
+    this.vfxMeshes.push({
+      mesh,
+      life: 0.65,
+      maxLife: 0.65,
+      scaleRate: 1.4,
+      spinY: 14
+    });
+  }
+
+  _spawn3DKanjiBurst(kanjiChar, colorHex, scaleMult = 1.0, customPos = null) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    ctx.font = '900 180px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#ffd700';
+    ctx.shadowBlur = 24;
+    ctx.strokeStyle = '#ffd700';
+    ctx.lineWidth = 10;
+    ctx.strokeText(kanjiChar, 128, 128);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(kanjiChar, 128, 128);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      color: colorHex,
+      transparent: true,
+      opacity: 1.0
+    });
+    const sprite = new THREE.Sprite(mat);
+    const basePos = customPos || this.playerPos;
+    sprite.position.copy(basePos).add(new THREE.Vector3(0, 2.2 * scaleMult, 0));
+    sprite.scale.setScalar(2.6 * scaleMult);
+    this.scene.add(sprite);
+
+    this.vfxMeshes.push({
+      mesh: sprite,
+      life: 0.75,
+      maxLife: 0.75,
+      scaleRate: 2.2
+    });
+  }
+
+  _spawnFloatingText(worldPos, text, color = '#ffffff') {
+    const projected = worldPos.clone().project(this.camera);
+    if (projected.z > 1) return;
+    const x = (projected.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-projected.y * 0.5 + 0.5) * window.innerHeight;
+
+    const el = document.createElement('div');
+    el.className = 'dmg-popup';
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.color = color;
+    el.textContent = text;
+    this.fxOverlay.appendChild(el);
+    setTimeout(() => el.remove(), 780);
+  }
+
+  showBanner(kanji, title, sub) {
+    const banner = document.getElementById('center-banner');
+    document.getElementById('banner-kanji').textContent = kanji;
+    document.getElementById('banner-title').textContent = title;
+    document.getElementById('banner-sub').textContent = sub;
+    banner.classList.remove('hidden');
+
+    if (this._bannerTimeout) clearTimeout(this._bannerTimeout);
+    this._bannerTimeout = setTimeout(() => {
+      banner.classList.add('hidden');
+    }, 2400);
+  }
+
+  _updateComboUI() {
+    const badge = document.getElementById('combo-badge');
+    if (this.hitComboCount >= 2) {
+      badge.classList.remove('hidden');
+      document.getElementById('combo-count').textContent = String(this.hitComboCount);
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+
+  _updateHUD() {
+    const r = this.currentRanger;
+    const safeRanger = this.storeSafeIpMode ? STORE_SAFE_NAMES.rangers[r.id] : null;
+    const displayRangerName = safeRanger ? safeRanger.name : r.name;
+
+    const crest = document.getElementById('hud-kanji-crest');
+    crest.style.background = `radial-gradient(circle at 30% 30%, ${r.color}, #11131d)`;
+    document.getElementById('hud-kanji-char').textContent = r.kanji;
+    document.getElementById('hud-ranger-name').textContent = this.isMegazord
+      ? (this.storeSafeIpMode ? 'Elemental Titan Mecha' : 'Samurai Megazord')
+      : displayRangerName;
+
+    const modeBadge = document.getElementById('hud-mode-badge');
+    if (this.isMegazord) {
+      modeBadge.textContent = 'MEGAZORD';
+      modeBadge.style.background = '#d500f9';
+      modeBadge.style.color = '#fff';
+    } else if (this.isSuperSamurai) {
+      modeBadge.textContent = 'SUPER SAMURAI';
+      modeBadge.style.background = '#ffd700';
+      modeBadge.style.color = '#111';
+    } else if (this.isMorphed) {
+      modeBadge.textContent = r.element.toUpperCase();
+      modeBadge.style.background = r.color;
+      modeBadge.style.color = '#fff';
+    } else {
+      modeBadge.textContent = 'CIVILIAN';
+      modeBadge.style.background = '#64748b';
+      modeBadge.style.color = '#fff';
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (this.hp / this.maxHp) * 100));
+    document.getElementById('hud-hp-fill').style.width = `${hpPct}%`;
+    document.getElementById('hud-hp-text').textContent = `HP ${Math.ceil(this.hp)} / ${this.maxHp}`;
+
+    document.getElementById('hud-sp-fill').style.width = `${Math.round(this.symbolPower)}%`;
+
+    const zPct = this.sandboxMode ? 100 : Math.round(this.zordGauge);
+    document.getElementById('hud-zord-fill').style.width = `${zPct}%`;
+    document.getElementById('hud-zord-label').textContent = `ZORD ${zPct}%`;
+
+    const zordBtn = document.getElementById('btn-megazord');
+    if (zPct >= 100 || this.isMegazord) {
+      zordBtn.classList.add('ready');
+    } else {
+      zordBtn.classList.remove('ready');
+    }
+
+    document.getElementById('hud-wave-num').textContent = `WAVE ${this.currentWaveIndex + 1}`;
+    document.getElementById('hud-enemies-left').textContent = `${this.enemies.length} Foes`;
+    document.getElementById('hud-honor-val').textContent = String(this.saveData.honor);
+
+    const sbLabel = document.getElementById('sandbox-btn-label');
+    if (sbLabel) {
+      sbLabel.textContent = this.sandboxMode ? '🔓 Sandbox: ON' : '🔓 Sandbox: OFF';
+    }
+
+    // Boss Health Bar
+    const bossHud = document.getElementById('boss-hud');
+    if (this.activeBoss && this.enemies.includes(this.activeBoss)) {
+      bossHud.classList.remove('hidden');
+      document.getElementById('boss-name-label').textContent = `${this.activeBoss.name.toUpperCase()} — ${this.activeBoss.title.toUpperCase()}`;
+      const giantTag = document.getElementById('boss-giant-tag');
+      if (this.activeBoss.isGiant) {
+        giantTag.classList.remove('hidden');
+      } else {
+        giantTag.classList.add('hidden');
+      }
+      const bPct = Math.max(0, Math.min(100, (this.activeBoss.hp / this.activeBoss.maxHp) * 100));
+      document.getElementById('boss-hp-fill').style.width = `${bPct}%`;
+    } else {
+      bossHud.classList.add('hidden');
+    }
+  }
+
+  _clampArenaPosition(vec) {
+    const maxR = 21.5;
+    const r = Math.hypot(vec.x, vec.z);
+    if (r > maxR) {
+      vec.x = (vec.x / r) * maxR;
+      vec.z = (vec.z / r) * maxR;
+    }
+  }
+
+  // =========================================================
+  // MAIN GAME LOOP
+  // =========================================================
+
+  _animate(now) {
+    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+
+    this._updatePlayer(dt, now * 0.001);
+    this._updateEnemies(dt);
+    this._updateProjectilesAndVFX(dt);
+    this._updateCamera(dt);
+
+    this.renderer.render(this.scene, this.camera);
+    requestAnimationFrame(this._animate);
+  }
+
+  _updatePlayer(dt, elapsed) {
+    // Passive Symbol Power recharge
+    this.symbolPower = Math.min(
+      100,
+      this.symbolPower + dt * 6.5 * this.currentRanger.stats.symbolRate
+    );
+
+    if (this.isMegazord) {
+      this.megazordTimer -= dt;
+      if (this.megazordTimer <= 0 && !this.sandboxMode) {
+        this.isMegazord = false;
+        this.zordGauge = 0;
+        this._rebuildPlayerModel();
+      }
+    }
+
+    if (this.comboResetTimer > 0) {
+      this.comboResetTimer -= dt;
+      if (this.comboResetTimer <= 0) this.comboStep = 0;
+    }
+
+    if (this.hitComboDecay > 0) {
+      this.hitComboDecay -= dt;
+      if (this.hitComboDecay <= 0) {
+        this.hitComboCount = 0;
+        this._updateComboUI();
+      }
+    }
+
+    // Keyboard movement fallback merged with Virtual Joystick
+    let mx = this.moveInput.x;
+    let my = this.moveInput.y;
+    if (this.keys['KeyW'] || this.keys['ArrowUp']) my = -1;
+    if (this.keys['KeyS'] || this.keys['ArrowDown']) my = 1;
+    if (this.keys['KeyA'] || this.keys['ArrowLeft']) mx = -1;
+    if (this.keys['KeyD'] || this.keys['ArrowRight']) mx = 1;
+
+    const inputMag = Math.min(1, Math.hypot(mx, my));
+    const parts = this.playerRig?.userData?.parts;
+
+    if (this.dashTimer > 0) {
+      this.dashTimer -= dt;
+      this.playerPos.addScaledVector(this.dashDir, 18.5 * dt);
+      this._clampArenaPosition(this.playerPos);
+    } else if (inputMag > 0.08) {
+      // Camera-relative movement direction
+      const camForward = new THREE.Vector3(
+        -Math.sin(this.camYaw),
+        0,
+        -Math.cos(this.camYaw)
+      );
+      const camRight = new THREE.Vector3(
+        Math.cos(this.camYaw),
+        0,
+        -Math.sin(this.camYaw)
+      );
+      const moveDir = new THREE.Vector3()
+        .addScaledVector(camRight, mx)
+        .addScaledVector(camForward, -my)
+        .normalize();
+
+      const moveSpeed =
+        6.8 *
+        this.currentRanger.stats.speed *
+        this.currentDisk.speedMult *
+        this.customSpdMult *
+        (this.isMegazord ? 1.2 : 1.0);
+
+      this.playerPos.addScaledVector(moveDir, moveSpeed * inputMag * dt);
+      this._clampArenaPosition(this.playerPos);
+
+      this.playerYaw = Math.atan2(moveDir.x, moveDir.z);
+    }
+
+    this.playerRig.position.copy(this.playerPos);
+    this.playerRig.rotation.y = this.playerYaw;
+
+    // Procedural Limb & Sword Animations
+    if (parts) {
+      // Power Disk spin on sword hilt
+      if (parts.powerDisk) {
+        this.diskSpinVelocity = Math.max(1.5, this.diskSpinVelocity * 0.94);
+        parts.powerDisk.rotation.y += this.diskSpinVelocity * dt;
+      }
+
+      // Ground Aura pulse
+      if (parts.auraRing) {
+        parts.auraRing.rotation.z += dt * 1.4;
+      }
+
+      // Walk / Run cycle
+      if (inputMag > 0.1) {
+        const stride = Math.sin(elapsed * 13) * 0.65 * inputMag;
+        parts.leftLegPivot.rotation.x = stride;
+        parts.rightLegPivot.rotation.x = -stride;
+        if (this.attackAnimTimer <= 0) {
+          parts.leftArmPivot.rotation.x = -stride * 0.7;
+          parts.rightArmPivot.rotation.x = stride * 0.5;
+        }
+      } else {
+        parts.leftLegPivot.rotation.x *= 0.85;
+        parts.rightLegPivot.rotation.x *= 0.85;
+        if (this.attackAnimTimer <= 0) {
+          parts.leftArmPivot.rotation.x = Math.sin(elapsed * 2.5) * 0.06;
+          parts.rightArmPivot.rotation.x = -0.25 + Math.cos(elapsed * 2.5) * 0.06;
+          parts.rightArmPivot.rotation.z = 0;
+        }
+      }
+
+      // Sword Slash Animation
+      if (this.attackAnimTimer > 0) {
+        this.attackAnimTimer -= dt;
+        const swingProgress = 1 - this.attackAnimTimer / 0.28;
+        if (this.comboStep % 2 === 1) {
+          parts.rightArmPivot.rotation.x = -1.6 + swingProgress * 2.4;
+          parts.rightArmPivot.rotation.z = -0.45 + swingProgress * 0.9;
+        } else {
+          parts.rightArmPivot.rotation.x = -0.3 - swingProgress * 1.4;
+          parts.rightArmPivot.rotation.z = 0.7 - swingProgress * 1.4;
+        }
+      }
+    }
+  }
+
+  _updateEnemies(dt) {
+    for (const e of this.enemies) {
+      const toPlayer = this.playerPos.clone().sub(e.pos).setY(0);
+      const dist = toPlayer.length();
+      const stopDist = e.isGiant ? 3.4 : 1.55;
+
+      if (dist > 0.01) {
+        e.rig.rotation.y = Math.atan2(toPlayer.x, toPlayer.z);
+      }
+
+      const parts = e.rig.userData.parts;
+      if (dist > stopDist) {
+        toPlayer.normalize();
+        e.pos.addScaledVector(toPlayer, e.speed * dt);
+        e.walkPhase += dt * 10;
+        if (parts) {
+          parts.leftLegPivot.rotation.x = Math.sin(e.walkPhase) * 0.55;
+          parts.rightLegPivot.rotation.x = -Math.sin(e.walkPhase) * 0.55;
+        }
+      } else {
+        // Enemy attacks player
+        e.attackCooldown -= dt;
+        if (e.attackCooldown <= 0) {
+          e.attackCooldown = e.type === 'boss' ? 1.25 : 1.65;
+          if (parts) {
+            parts.rightArmPivot.rotation.x = -1.4;
+            setTimeout(() => {
+              if (parts) parts.rightArmPivot.rotation.x = 0;
+            }, 220);
+          }
+
+          if (this.dashTimer <= 0) {
+            const dmgTaken = this.isMegazord
+              ? Math.max(1, Math.round(e.atk * 0.3))
+              : this.isSuperSamurai
+              ? Math.max(2, Math.round(e.atk * 0.65))
+              : e.atk;
+            this.hp = Math.max(0, this.hp - dmgTaken);
+            this._spawnFloatingText(
+              this.playerPos.clone().add(new THREE.Vector3(0, 2.1, 0)),
+              `-${dmgTaken}`,
+              '#ff5252'
+            );
+
+            // Auto-revive with Shiba Second Wind if HP hits 0
+            if (this.hp <= 0) {
+              this.hp = this.maxHp;
+              this._spawn3DKanjiBurst(this.currentRanger.kanji, 0xffd700);
+              this.showBanner(
+                this.currentRanger.kanji,
+                'SAMURAI SECOND WIND!',
+                'Never Give Up! Full HP Restored!'
+              );
+            }
+            this._updateHUD();
+          }
+        }
+      }
+
+      e.rig.position.copy(e.pos);
+    }
+  }
+
+  _updateProjectilesAndVFX(dt) {
+    // Update elemental wave projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.scale.multiplyScalar(1 + dt * 0.6);
+
+      // Check enemy collisions
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        const e = this.enemies[j];
+        if (!p.hitSet.has(e) && e.pos.distanceTo(p.mesh.position) < (e.isGiant ? 3.2 : 2.0)) {
+          p.hitSet.add(e);
+          this._dealAoEDamage(e.pos, 2.2, p.dmg, this.currentRanger.color, true);
+        }
+      }
+
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Update transient 3D VFX meshes
+    for (let i = this.vfxMeshes.length - 1; i >= 0; i--) {
+      const v = this.vfxMeshes[i];
+      v.life -= dt;
+      if (v.life <= 0) {
+        this.scene.remove(v.mesh);
+        this.vfxMeshes.splice(i, 1);
+        continue;
+      }
+      const ratio = v.life / v.maxLife;
+      if (v.mesh.material) {
+        v.mesh.material.opacity = ratio;
+      }
+      if (v.scaleRate) {
+        v.mesh.scale.multiplyScalar(1 + dt * v.scaleRate);
+      }
+      if (v.spinY) {
+        v.mesh.rotation.y += dt * v.spinY;
+      }
+    }
+
+    // Update ambient falling sakura petals / Sanzu embers
+    for (const p of this.ambientParticles) {
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.rotation.x += dt * 1.5;
+      p.mesh.rotation.y += dt * 1.2;
+      if (p.mesh.position.y < 0.1) {
+        p.mesh.position.y = 14;
+      }
+    }
+  }
+
+  _updateCamera() {
+    const targetDist = this.isMegazord ? 14.5 : this.camDist;
+    const lookHeight = this.isMegazord ? 3.8 : 1.7;
+
+    const offsetX = Math.sin(this.camYaw) * Math.cos(this.camPitch) * targetDist;
+    const offsetY = Math.sin(this.camPitch) * targetDist;
+    const offsetZ = Math.cos(this.camYaw) * Math.cos(this.camPitch) * targetDist;
+
+    const desiredPos = new THREE.Vector3(
+      this.playerPos.x + offsetX,
+      this.playerPos.y + lookHeight + offsetY,
+      this.playerPos.z + offsetZ
+    );
+
+    this.camera.position.lerp(desiredPos, 0.18);
+    this.camera.lookAt(
+      this.playerPos.x,
+      this.playerPos.y + lookHeight,
+      this.playerPos.z
+    );
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  new SamuraiSimulatorGame();
+});
