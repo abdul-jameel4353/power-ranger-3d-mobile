@@ -1,0 +1,16 @@
+{
+  "appId": "com.elementalsamurai.simulator3d",
+  "appName": "Samurai 3D Simulator",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1500,
+      "backgroundColor": "#0b0d14",
+      "showSpinner": false
+    }
+  }
+}

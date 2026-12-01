@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#d91424" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Samurai 3D" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <title>Power Rangers Samurai 3D Simulator</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- 3D WebGL Viewport -->
+    <div id="canvas-container"></div>
+
+    <!-- Floating Damage / Combo Callouts Layer -->
+    <div id="fx-overlay"></div>
+
+    <!-- Main Game HUD -->
+    <div id="hud">
+      <!-- Top Row: Player Status + Wave / Controls -->
+      <div class="hud-top">
+        <div class="player-card" id="player-card">
+          <div class="kanji-crest" id="hud-kanji-crest" title="Tap to Open Samuraizer Morpher">
+            <span id="hud-kanji-char">火</span>
+          </div>
+          <div class="player-bars">
+            <div class="player-title-row">
+              <span id="hud-ranger-name" class="ranger-name">Red Samurai Ranger</span>
+              <span id="hud-mode-badge" class="mode-badge">MORPHED</span>
+            </div>
+            <div class="bar-track hp-track">
+              <div id="hud-hp-fill" class="bar-fill hp-fill" style="width: 100%"></div>
+              <span id="hud-hp-text" class="bar-label">HP 120 / 120</span>
+            </div>
+            <div class="bar-Subrow">
+              <div class="bar-track sp-track">
+                <div id="hud-sp-fill" class="bar-fill sp-fill" style="width: 100%"></div>
+                <span class="bar-label-sm">SYMBOL POWER</span>
+              </div>
+              <div class="bar-track zord-track">
+                <div id="hud-zord-fill" class="bar-fill zord-fill" style="width: 40%"></div>
+                <span class="bar-label-sm" id="hud-zord-label">ZORD 40%</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Wave & Utility Toolbar -->
+        <div class="top-right-panel">
+          <div class="wave-honor-row">
+            <div class="wave-badge">
+              <span id="hud-wave-num">WAVE 1</span>
+              <small id="hud-enemies-left">6 Foes</small>
+            </div>
+            <div class="honor-badge" title="Samurai Honor Points (Used to unlock Rangers & Disks)">
+              <span class="honor-icon">誉</span>
+              <span id="hud-honor-val">200</span>
+            </div>
+          </div>
+          <div class="util-buttons">
+            <button id="btn-open-armory" class="util-btn accent-gold" type="button">
+              <span>⚔️ Armory</span>
+            </button>
+            <button id="btn-toggle-stage" class="util-btn" type="button">
+              <span id="stage-btn-label">🏯 Shiba Dojo</span>
+            </button>
+            <button id="btn-sandbox-toggle" class="util-btn" type="button" title="Toggle All Rangers & Infinite Zord">
+              <span id="sandbox-btn-label">🔓 Sandbox: OFF</span>
+            </button>
+            <button id="btn-audio-toggle" class="util-btn icon-only" type="button" aria-label="Toggle Sound">
+              🔊
+            </button>
+            <button id="btn-open-app-modal" class="util-btn accent-red" type="button">
+              🚀 Publish / Code
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick 6-Ranger Elemental Switcher Bar -->
+      <div class="ranger-quick-bar" id="ranger-quick-bar"></div>
+
+      <!-- Boss Health Bar (Shown when a Nighlok Boss is active) -->
+      <div id="boss-hud" class="boss-hud hidden">
+        <div class="boss-header">
+          <span id="boss-name-label">MASTER XANDRED — LORD OF THE NIGHLOK</span>
+          <span id="boss-giant-tag" class="boss-giant-tag hidden">MEGA MONSTER GIANT!</span>
+        </div>
+        <div class="boss-bar-track">
+          <div id="boss-hp-fill" class="boss-hp-fill" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <!-- Center Announcement Banner -->
+      <div id="center-banner" class="center-banner hidden">
+        <div class="banner-kanji" id="banner-kanji">火</div>
+        <div class="banner-title" id="banner-title">SAMURAIZER! GO GO SAMURAI!</div>
+        <div class="banner-sub" id="banner-sub">Red Samurai Ranger — Jayden Shiba</div>
+      </div>
+
+      <!-- Combo Counter -->
+      <div id="combo-badge" class="combo-badge hidden">
+        <span id="combo-count">3</span>
+        <small>HIT SAMURAI COMBO!</small>
+      </div>
+
+      <!-- Bottom Touch Controls: Left Virtual Joystick + Right Action Cluster -->
+      <div class="touch-controls">
+        <!-- Virtual Thumbstick -->
+        <div id="joystick-zone" class="joystick-zone">
+          <div id="joystick-base" class="joystick-base">
+            <div id="joystick-stick" class="joystick-stick"></div>
+          </div>
+          <div class="joystick-hint">DRAG TO MOVE</div>
+        </div>
+
+        <!-- Center Quick Actions (Civilian Unmorph / Spawn Wave / Heal) -->
+        <div class="center-mini-actions">
+          <button id="btn-unmorph-toggle" class="mini-pill" type="button">
+            🥋 Civilian / Morph
+          </button>
+          <button id="btn-super-toggle" class="mini-pill gold-pill" type="button">
+            ✨ Super Coat
+          </button>
+          <button id="btn-next-wave" class="mini-pill" type="button">
+            👹 Spawn Boss/Wave
+          </button>
+        </div>
+
+        <!-- Right Thumb Arcade Combat Buttons -->
+        <div class="action-cluster">
+          <button id="btn-megazord" class="act-btn btn-megazord" type="button">
+            <span class="btn-icon">🤖</span>
+            <span class="btn-text">MEGAZORD</span>
+          </button>
+
+          <button id="btn-kanji-morph" class="act-btn btn-kanji" type="button">
+            <span class="btn-icon">🖌️</span>
+            <span class="btn-text">SAMURAIZER</span>
+          </button>
+
+          <button id="btn-dash" class="act-btn btn-dash" type="button">
+            <span class="btn-icon">💨</span>
+            <span class="btn-text">DASH</span>
+          </button>
+
+          <button id="btn-special" class="act-btn btn-special" type="button">
+            <span class="btn-icon">🌀</span>
+            <span class="btn-text" id="special-btn-label">DISK SPIN</span>
+          </button>
+
+          <button id="btn-attack" class="act-btn btn-attack" type="button">
+            <span class="btn-icon">⚔️</span>
+            <span class="btn-text">SLASH</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 1: Interactive Samuraizer Kanji Morpher & Symbol Power Drawer -->
+    <div id="modal-kanji" class="modal-backdrop hidden">
+      <div class="modal-card kanji-modal-card">
+        <div class="modal-header">
+          <div>
+            <h2>📱 SAMURAIZER SYMBOL POWER</h2>
+            <p id="kanji-modal-subtitle">Trace the Elemental Kanji with your finger to Morph & Unleash Symbol Power!</p>
+          </div>
+          <button id="btn-close-kanji" class="close-btn" type="button">✕</button>
+        </div>
+
+        <!-- Ranger Selector Inside Morpher -->
+        <div id="kanji-ranger-tabs" class="kanji-ranger-tabs"></div>
+
+        <div class="kanji-canvas-wrap">
+          <canvas id="kanji-canvas" width="320" height="320"></canvas>
+          <div class="kanji-element-tag" id="kanji-element-tag">火 • HI (FIRE)</div>
+        </div>
+
+        <div class="kanji-progress-wrap">
+          <div class="kanji-progress-bar">
+            <div id="kanji-progress-fill" class="kanji-progress-fill" style="width: 0%"></div>
+          </div>
+          <span id="kanji-progress-label">Symbol Power Resonance: 0%</span>
+        </div>
+
+        <div class="kanji-modal-actions">
+          <button id="btn-kanji-clear" class="secondary-btn" type="button">↺ Clear</button>
+          <button id="btn-kanji-autotrace" class="primary-btn gold-btn" type="button">
+            ⚡ Instant Auto-Morph
+          </button>
+          <button id="btn-kanji-confirm" class="primary-btn red-btn" type="button">
+            🔥 Unleash Symbol!
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 2: Samurai Armory (Rangers, Power Disks & Progression) -->
+    <div id="modal-armory" class="modal-backdrop hidden">
+      <div class="modal-card armory-modal-card">
+        <div class="modal-header">
+          <div>
+            <h2>🏯 SHIBA HOUSE ARMORY & DISKS</h2>
+            <p>Unlock & switch Rangers, equip auxiliary Power Disks, or enable Sandbox Mode.</p>
+          </div>
+          <button id="btn-close-armory" class="close-btn" type="button">✕</button>
+        </div>
+
+        <div class="armory-top-bar">
+          <div class="honor-display">
+            <span>Samurai Honor:</span>
+            <strong id="armory-honor-count">200 誉</strong>
+          </div>
+          <button id="btn-unlock-all-now" class="primary-btn gold-btn" type="button">
+            🔓 Unlock All Rangers & Disks Free
+          </button>
+        </div>
+
+        <h3 class="section-heading">1. Select or Unlock Samurai Ranger</h3>
+        <div id="armory-rangers-grid" class="armory-grid"></div>
+
+        <h3 class="section-heading">2. Equip Spin Sword Power Disk</h3>
+        <div id="armory-disks-grid" class="armory-disks-grid"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 3: Publish Mobile App, Live Code Studio & Download Source ZIP -->
+    <div id="modal-app-info" class="modal-backdrop hidden">
+      <div class="modal-card app-modal-card">
+        <div class="modal-header">
+          <div>
+            <h2>🚀 PUBLISH APP & MOBILE CODE STUDIO</h2>
+            <p>Turn this game into a Google Play / App Store release & customize code from your phone.</p>
+          </div>
+          <button id="btn-close-app-modal" class="close-btn" type="button">✕</button>
+        </div>
+
+        <div class="studio-tabs">
+          <button type="button" class="studio-tab active" data-tab="tab-publish">🚀 Publish APK</button>
+          <button type="button" class="studio-tab" data-tab="tab-code">💻 Code Studio</button>
+          <button type="button" class="studio-tab" data-tab="tab-download">📦 ZIP & PWA</button>
+        </div>
+
+        <!-- TAB 1: PUBLISH TO GOOGLE PLAY / APP STORE -->
+        <div id="tab-publish" class="studio-panel">
+          <div class="info-box highlight-box">
+            <h3>🛡️ Step 1: App Store Copyright-Safe Mode</h3>
+            <p>
+              Google Play & Apple App Store require original branding (no trademarked "Power Rangers" names). Toggle <strong>Store-Safe Original IP Mode</strong> to rename heroes & bosses to original publish-ready names!
+            </p>
+            <div class="download-actions">
+              <button id="btn-toggle-ip-mode" class="primary-btn gold-btn" type="button">
+                🛡️ Store-Safe IP Mode: OFF (Fan Mode)
+              </button>
+            </div>
+          </div>
+
+          <div class="info-box">
+            <h3>📱 Step 2: Build Your Android .APK & .AAB on Your Phone (No PC Needed)</h3>
+            <ol class="install-steps">
+              <li>
+                <strong>Option A — Instant APK via PWABuilder.com:</strong> Copy this preview URL or host your ZIP on free <strong>Vercel / Netlify</strong> from your phone browser, then paste the URL into <strong>PWABuilder.com</strong> and tap <strong>"Package for Stores → Android / iOS"</strong> to download your signed `.apk` and Google Play `.aab`!
+              </li>
+              <li>
+                <strong>Option B — Automated Cloud Capacitor Build (Included in ZIP!):</strong> We added <code>capacitor.config.json</code> and <code>.github/workflows/build-android-apk.yml</code> inside your ZIP. Upload the files to a free <strong>GitHub</strong> repo on your phone, and GitHub's cloud servers automatically compile your native Android <code>.apk</code> and <code>.aab</code>!
+              </li>
+            </ol>
+          </div>
+        </div>
+
+        <!-- TAB 2: MOBILE CODE STUDIO & LIVE TUNER -->
+        <div id="tab-code" class="studio-panel hidden">
+          <div class="info-box highlight-box">
+            <h3>🎛️ Live In-Game Code Parameters (Edit Right Now)</h3>
+            <p>Adjust core combat multipliers below and test immediately in 3D:</p>
+            <div class="tuner-grid">
+              <label class="tuner-row">
+                <span>⚔️ Sword Damage Multiplier: <strong id="val-dmg-mult">1.0x</strong></span>
+                <input id="slider-dmg-mult" type="range" min="0.5" max="4.0" step="0.25" value="1.0" />
+              </label>
+              <label class="tuner-row">
+                <span>🏃 Ranger Speed Multiplier: <strong id="val-spd-mult">1.0x</strong></span>
+                <input id="slider-spd-mult" type="range" min="0.75" max="2.5" step="0.25" value="1.0" />
+              </label>
+              <label class="tuner-row">
+                <span>🤖 Player Character Scale: <strong id="val-scale-mult">1.0x</strong></span>
+                <input id="slider-scale-mult" type="range" min="0.75" max="2.0" step="0.25" value="1.0" />
+              </label>
+            </div>
+          </div>
+
+          <div class="info-box">
+            <h3>🤝 Where You Can Code With Me on Your Phone</h3>
+            <ul class="install-steps">
+              <li>
+                <strong>1. Right Here in This Chat (Fastest):</strong> Tell me any new Ranger, weapon, boss, map, menu, or mechanic you want. I write the Three.js code, test it, and update the live game & ZIP for you!
+              </li>
+              <li>
+                <strong>2. GitHub Mobile + Codespaces:</strong> Create a free account on <strong>github.com</strong> on your phone, upload the Source ZIP, and open <strong>Codespaces</strong> in your mobile browser for a full VS Code editor.
+              </li>
+              <li>
+                <strong>3. Spck Editor / Replit Mobile App:</strong> Install <strong>Spck Code Editor</strong> or <strong>Replit</strong> from the App Store / Play Store on your phone and import the downloaded `.zip` to edit files like <code>src/data/rangers.js</code> and <code>src/main.js</code> directly.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- TAB 3: DOWNLOAD SOURCE ZIP & PWA INSTALL -->
+        <div id="tab-download" class="studio-panel hidden">
+          <div class="info-box highlight-box">
+            <h3>📦 Download Publish-Ready Project (.ZIP)</h3>
+            <p>
+              Includes Three.js 3D models, Samuraizer Kanji Morpher, <code>capacitor.config.json</code>, and the automated GitHub Actions Android APK builder workflow.
+            </p>
+            <div class="download-actions">
+              <a
+                href="/power-rangers-samurai-3d-source.zip"
+                download="power-rangers-samurai-3d-source.zip"
+                class="primary-btn gold-btn download-link-btn"
+              >
+                ⬇️ Download Full Source + APK Builder (.ZIP)
+              </a>
+              <button id="btn-fullscreen" class="primary-btn red-btn" type="button">
+                ⛶ Enter Full-Screen Mode
+              </button>
+            </div>
+          </div>
+
+          <div class="info-box">
+            <h3>📱 Install to Phone Home Screen (PWA)</h3>
+            <ul class="install-steps">
+              <li>
+                <strong>Android (Chrome):</strong> Tap <strong>(⋮)</strong> → <strong>"Add to Home screen"</strong> or <strong>"Install app"</strong>.
+              </li>
+              <li>
+                <strong>iPhone (Safari):</strong> Tap <strong>Share</strong> → <strong>"Add to Home Screen"</strong>.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
