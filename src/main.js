@@ -14,8 +14,21 @@ if ('serviceWorker' in navigator) {
 
 const SAVE_KEY = 'pr_samurai_3d_save_v1';
 
+const INTRO_CHAPTERS = [
+  { at: 0.00, scene: '0', title: 'AN ANCIENT THREAT', caption: 'Long before the city lights, the Nighlok rose from the deep and threatened to drown the world in darkness.' },
+  { at: 0.25, scene: '1', title: 'THE SYMBOL GUARDIANS', caption: 'Five samurai answered the call. With courage in their hearts and ancient Symbol Power at their command,' },
+  { at: 0.48, scene: '2', title: 'THE GATE WAS SEALED', caption: 'they pushed the darkness back and sealed its gate. Generations passed.' },
+  { at: 0.63, scene: '3', title: 'THE SEAL IS BREAKING', caption: 'Now the seal is breaking. The Nighlok have returned.' },
+  { at: 0.77, scene: '4', title: 'A NEW TEAM RISES', caption: 'A new team must master its symbols, protect the city, and stand together.' },
+  { at: 0.93, scene: '5', title: 'THE BATTLE BEGINS', caption: 'Samurai Rangers — the battle begins now.' }
+];
+
 class SamuraiSimulatorGame {
   constructor() {
+    this.paused = true;
+    this.introFinished = false;
+    this.introChapterIndex = -1;
+    this.enemyHud = new Map();
     this.container = document.getElementById('canvas-container');
     this.fxOverlay = document.getElementById('fx-overlay');
 
@@ -339,6 +352,7 @@ class SamuraiSimulatorGame {
 
     // 3. Keyboard Fallback (WASD / Arrows / Space / J / K / L)
     window.addEventListener('keydown', (e) => {
+      if (this.paused) return;
       this.keys[e.code] = true;
       if (e.code === 'KeyJ' || e.code === 'Space') this.performAttack();
       if (e.code === 'KeyK') this.performSpecialDiskAttack();
@@ -370,13 +384,78 @@ class SamuraiSimulatorGame {
   }
 
   _initUI() {
+    // Narrated, skippable opening. The browser requires a tap before it can play audio.
+    const intro = document.getElementById('opening-intro');
+    const introAudio = document.getElementById('intro-narration');
+    const introPlay = document.getElementById('btn-intro-play');
+    const introStatus = document.getElementById('intro-audio-status');
+    this.introAudio = introAudio;
+    document.getElementById('hud').inert = true;
+    this.container.inert = true;
+    introAudio.addEventListener('loadedmetadata', () => {
+      introStatus.textContent = 'Narrated opening ready • tap to begin.';
+    });
+    introAudio.addEventListener('timeupdate', () => this._updateIntroProgress());
+    introAudio.addEventListener('play', () => {
+      introPlay.innerHTML = '<span aria-hidden="true">Ⅱ</span> PAUSE STORY';
+      introStatus.textContent = 'Narration playing…';
+    });
+    introAudio.addEventListener('pause', () => {
+      if (!this.introFinished && introAudio.currentTime > 0 && !introAudio.ended) {
+        introPlay.innerHTML = '<span aria-hidden="true">▶</span> RESUME STORY';
+        introStatus.textContent = 'Story paused • tap to continue.';
+      }
+    });
+    introAudio.addEventListener('ended', () => {
+      this._updateIntroProgress(true);
+      this._finishIntro();
+    });
+    introAudio.addEventListener('error', () => {
+      if (!this.introFinished) introStatus.textContent = 'Narration could not load. You can still skip into the game.';
+    });
+    introPlay.addEventListener('click', async () => {
+      if (!introAudio.paused && !introAudio.ended) {
+        introAudio.pause();
+        return;
+      }
+      try {
+        if (introAudio.ended) introAudio.currentTime = 0;
+        await introAudio.play();
+      } catch (error) {
+        introStatus.textContent = 'Audio is unavailable right now. Try again or skip the intro.';
+      }
+    });
+    document.getElementById('btn-intro-skip').addEventListener('click', () => this._finishIntro());
+
     // Kanji Drawer instance
     const kanjiCanvas = document.getElementById('kanji-canvas');
     this.kanjiDrawer = new KanjiDrawer(kanjiCanvas, (ranger, accuracy) => {
       this._onKanjiMorphCompleted(ranger, accuracy);
     });
 
-    // Quick 6-Ranger Switcher Bar
+    // Keep existing game controls and expose them through a real pause menu.
+    const menu = document.getElementById('pause-menu');
+    const setPaused = (paused) => {
+      this.paused = paused;
+      menu.hidden = !paused;
+      document.getElementById('btn-pause').setAttribute('aria-label', paused ? 'Resume game' : 'Pause game');
+      this.moveInput.x = 0; this.moveInput.y = 0;
+      this.keys = {};
+      document.getElementById('joystick-stick').style.transform = '';
+    };
+    document.getElementById('btn-pause').addEventListener('click', () => setPaused(!this.paused));
+    document.getElementById('btn-resume').addEventListener('click', () => setPaused(false));
+    // Closing the menu for an action keeps the original button handlers intact.
+    menu.addEventListener('click', (e) => {
+      if (e.target.closest('button') && e.target.closest('button').id !== 'btn-audio-toggle') setPaused(false);
+    });
+    const elementToggle = document.getElementById('element-toggle');
+    elementToggle.addEventListener('click', () => {
+      const bar = document.getElementById('ranger-quick-bar');
+      const opening = bar.classList.contains('hidden');
+      bar.classList.toggle('hidden', !opening);
+      elementToggle.setAttribute('aria-expanded', String(opening));
+    });
     this._renderRangerQuickBar();
 
     // Top HUD Crest opens Kanji Morpher
@@ -588,6 +667,8 @@ class SamuraiSimulatorGame {
           return;
         }
         this.switchRanger(ranger);
+        bar.classList.add('hidden');
+        document.getElementById('element-toggle').setAttribute('aria-expanded', 'false');
       });
       bar.appendChild(btn);
     });
@@ -1340,6 +1421,8 @@ class SamuraiSimulatorGame {
     const crest = document.getElementById('hud-kanji-crest');
     crest.style.background = `radial-gradient(circle at 30% 30%, ${r.color}, #11131d)`;
     document.getElementById('hud-kanji-char').textContent = r.kanji;
+    document.getElementById('selected-element').textContent = r.kanji;
+    document.getElementById('element-toggle').style.setProperty('--element-color', r.color);
     document.getElementById('hud-ranger-name').textContent = this.isMegazord
       ? (this.storeSafeIpMode ? 'Elemental Titan Mecha' : 'Samurai Megazord')
       : displayRangerName;
@@ -1424,13 +1507,110 @@ class SamuraiSimulatorGame {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    if (this.paused) {
+      this.renderer.render(this.scene, this.camera);
+      requestAnimationFrame(this._animate);
+      return;
+    }
     this._updatePlayer(dt, now * 0.001);
     this._updateEnemies(dt);
     this._updateProjectilesAndVFX(dt);
     this._updateCamera(dt);
 
+    this._updateHUD();
+    this._updateAbilityIndicators();
+    this._updateEnemyBars();
     this.renderer.render(this.scene, this.camera);
     requestAnimationFrame(this._animate);
+  }
+
+  _updateIntroProgress(forceEnd = false) {
+    if (!this.introAudio || this.introFinished) return;
+    const duration = this.introAudio.duration;
+    const progress = forceEnd ? 1 : (Number.isFinite(duration) && duration > 0 ? this.introAudio.currentTime / duration : 0);
+    const percent = Math.max(0, Math.min(100, progress * 100));
+    const bar = document.getElementById('intro-progress');
+    const track = bar?.parentElement;
+    if (bar) bar.style.width = `${percent}%`;
+    if (track) track.setAttribute('aria-valuenow', String(Math.round(percent)));
+
+    let chapterIndex = 0;
+    for (let i = 1; i < INTRO_CHAPTERS.length; i++) {
+      if (progress >= INTRO_CHAPTERS[i].at) chapterIndex = i;
+      else break;
+    }
+    if (chapterIndex !== this.introChapterIndex) {
+      this.introChapterIndex = chapterIndex;
+      const chapter = INTRO_CHAPTERS[chapterIndex];
+      const story = document.querySelector('.intro-story');
+      story.classList.remove('intro-story-enter');
+      document.getElementById('opening-intro').dataset.scene = chapter.scene;
+      document.getElementById('intro-chapter').textContent = chapter.title;
+      document.getElementById('intro-caption').textContent = chapter.caption;
+      void story.offsetWidth;
+      story.classList.add('intro-story-enter');
+    }
+  }
+
+  _finishIntro() {
+    if (this.introFinished) return;
+    this.introFinished = true;
+    this.introAudio.pause();
+    document.getElementById('hud').inert = false;
+    this.container.inert = false;
+    this.paused = false;
+    this.moveInput.x = 0;
+    this.moveInput.y = 0;
+    this.keys = {};
+    this.lastTime = performance.now();
+    const intro = document.getElementById('opening-intro');
+    intro.setAttribute('aria-hidden', 'true');
+    intro.classList.add('intro-finished');
+    window.setTimeout(() => { intro.hidden = true; }, 750);
+    sound.init();
+    sound.startBgm();
+    window.setTimeout(() => document.getElementById('btn-pause')?.focus({ preventScroll: true }), 760);
+  }
+
+  _updateAbilityIndicators() {
+    const special = document.getElementById('btn-special');
+    const dash = document.getElementById('btn-dash');
+    const zord = document.getElementById('btn-megazord');
+    // Reflect existing gameplay rules; do not introduce new cooldowns.
+    const specialReady = this.sandboxMode || this.symbolPower >= 25;
+    special.classList.toggle('ability-unavailable', !specialReady);
+    special.style.setProperty('--progress', `${Math.min(100, this.symbolPower / 25 * 100)}%`);
+    dash.classList.toggle('ability-unavailable', this.dashTimer > 0);
+    dash.style.setProperty('--progress', `${Math.max(0, 100 - this.dashTimer / 0.24 * 100)}%`);
+    // The existing Megazord button charges the gauge when tapped, so remain tappable.
+    zord.classList.toggle('charging', !this.isMegazord && !this.sandboxMode && this.zordGauge < 100);
+    zord.style.setProperty('--progress', `${this.sandboxMode || this.isMegazord ? 100 : this.zordGauge}%`);
+  }
+
+  _updateEnemyBars() {
+    const alive = new Set(this.enemies);
+    for (const [enemy, el] of this.enemyHud) {
+      if (!alive.has(enemy)) { el.remove(); this.enemyHud.delete(enemy); }
+    }
+    const world = new THREE.Vector3();
+    for (const enemy of this.enemies) {
+      if (enemy.type === 'boss') continue;
+      let bar = this.enemyHud.get(enemy);
+      if (!bar) {
+        bar = document.createElement('div'); bar.className = 'enemy-health';
+        const fill = document.createElement('i'); bar.appendChild(fill);
+        this.fxOverlay.appendChild(bar); this.enemyHud.set(enemy, bar);
+      }
+      const height = 2.4 * (enemy.baseScale || 1) * (enemy.isGiant ? 2 : 1);
+      world.copy(enemy.pos).add(new THREE.Vector3(0, height, 0)).project(this.camera);
+      const visible = world.z >= -1 && world.z <= 1 && Math.abs(world.x) <= 1 && Math.abs(world.y) <= 1;
+      bar.style.display = visible ? '' : 'none';
+      if (visible) {
+        bar.style.left = `${(world.x * 0.5 + 0.5) * 100}%`;
+        bar.style.top = `${(-world.y * 0.5 + 0.5) * 100}%`;
+        bar.firstChild.style.width = `${Math.max(0, Math.min(100, enemy.hp / enemy.maxHp * 100))}%`;
+      }
+    }
   }
 
   _updatePlayer(dt, elapsed) {
