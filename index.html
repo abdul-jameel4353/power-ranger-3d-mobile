@@ -23,6 +23,46 @@
     <!-- Floating Damage / Combo Callouts Layer -->
     <div id="fx-overlay"></div>
 
+    <!-- Skippable narrated opening sequence; gameplay stays paused until it ends or is skipped. -->
+    <section id="opening-intro" class="opening-intro" data-scene="0" role="dialog" aria-modal="true" aria-labelledby="intro-game-title">
+      <div class="intro-art" aria-hidden="true">
+        <div class="intro-moon"></div>
+        <div class="intro-mountain intro-mountain-far"></div>
+        <div class="intro-mountain intro-mountain-near"></div>
+        <div class="intro-city"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="intro-gate"><i class="gate-post gate-post-left"></i><i class="gate-post gate-post-right"></i></div>
+        <div class="intro-rift"></div>
+        <div class="intro-rangers"><i class="intro-ranger ranger-red"></i><i class="intro-ranger ranger-blue"></i><i class="intro-ranger ranger-green"></i><i class="intro-ranger ranger-yellow"></i><i class="intro-ranger ranger-pink"></i></div>
+        <div class="intro-sigils"><i>火</i><i>水</i><i>天</i><i>木</i><i>土</i><i>光</i></div>
+        <div class="intro-spark intro-spark-one"></div><div class="intro-spark intro-spark-two"></div><div class="intro-spark intro-spark-three"></div>
+      </div>
+      <div class="intro-shade" aria-hidden="true"></div>
+      <div class="intro-layout">
+        <header class="intro-topline">
+          <div class="intro-brand">
+            <span class="intro-brand-mark" aria-hidden="true">侍</span>
+            <div><p class="intro-eyebrow">A LEGEND REAWAKENS</p><h1 id="intro-game-title">SAMURAI RANGERS</h1></div>
+          </div>
+          <button id="btn-intro-skip" class="intro-skip" type="button">SKIP INTRO <span aria-hidden="true">↗</span></button>
+        </header>
+        <main class="intro-story" aria-live="polite" aria-atomic="true">
+          <div id="intro-chapter" class="intro-chapter">AN ANCIENT THREAT</div>
+          <p id="intro-caption" class="intro-caption">Long before the city lights, the Nighlok rose from the deep and threatened to drown the world in darkness.</p>
+        </main>
+        <footer class="intro-footer">
+          <div class="intro-audio-row">
+            <button id="btn-intro-play" class="intro-play" type="button"><span aria-hidden="true">▶</span> PLAY THE STORY</button>
+            <p id="intro-audio-status" class="intro-audio-status">Tap to hear the narrated opening.</p>
+          </div>
+          <div class="intro-progress-row">
+            <div class="intro-progress-track" role="progressbar" aria-label="Opening story progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="intro-progress"></span></div>
+            <span class="intro-progress-label">NARRATED PROLOGUE</span>
+          </div>
+        </footer>
+      </div>
+      <audio id="intro-narration" src="/audio/samurai-opening.mp3" preload="auto" playsinline aria-hidden="true"></audio>
+    </section>
+
     <!-- Main Game HUD -->
     <div id="hud">
       <!-- Top Row: Player Status + Wave / Controls -->
@@ -65,7 +105,10 @@
               <span id="hud-honor-val">200</span>
             </div>
           </div>
-          <div class="util-buttons">
+          <button id="btn-pause" class="pause-button" type="button" aria-label="Pause game">Ⅱ</button>
+          <div class="util-buttons" id="pause-menu" hidden>
+            <div class="pause-title">GAME PAUSED</div>
+            <button id="btn-resume" class="util-btn accent-gold" type="button">▶ Resume</button>
             <button id="btn-open-armory" class="util-btn accent-gold" type="button">
               <span>⚔️ Armory</span>
             </button>
@@ -78,6 +121,8 @@
             <button id="btn-audio-toggle" class="util-btn icon-only" type="button" aria-label="Toggle Sound">
               🔊
             </button>
+            <button id="btn-unmorph-toggle" class="util-btn" type="button">🥋 Civilian / Morph</button>
+            <button id="btn-next-wave" class="util-btn" type="button">👹 Spawn Boss/Wave</button>
             <button id="btn-open-app-modal" class="util-btn accent-red" type="button">
               🚀 Publish / Code
             </button>
@@ -86,7 +131,7 @@
       </div>
 
       <!-- Quick 6-Ranger Elemental Switcher Bar -->
-      <div class="ranger-quick-bar" id="ranger-quick-bar"></div>
+      <div class="element-menu"><button id="element-toggle" class="element-toggle" type="button" aria-expanded="false" aria-label="Choose element"><span id="selected-element">火</span><span class="element-label">ELEMENT ⌄</span></button><div class="ranger-quick-bar hidden" id="ranger-quick-bar"></div></div>
 
       <!-- Boss Health Bar (Shown when a Nighlok Boss is active) -->
       <div id="boss-hud" class="boss-hud hidden">
@@ -123,20 +168,9 @@
         </div>
 
         <!-- Center Quick Actions (Civilian Unmorph / Spawn Wave / Heal) -->
-        <div class="center-mini-actions">
-          <button id="btn-unmorph-toggle" class="mini-pill" type="button">
-            🥋 Civilian / Morph
-          </button>
-          <button id="btn-super-toggle" class="mini-pill gold-pill" type="button">
-            ✨ Super Coat
-          </button>
-          <button id="btn-next-wave" class="mini-pill" type="button">
-            👹 Spawn Boss/Wave
-          </button>
-        </div>
-
         <!-- Right Thumb Arcade Combat Buttons -->
         <div class="action-cluster">
+          <button id="btn-super-toggle" class="act-btn btn-super" type="button"><span class="btn-icon">✦</span><span class="btn-text">SUPER COAT</span></button>
           <button id="btn-megazord" class="act-btn btn-megazord" type="button">
             <span class="btn-icon">🤖</span>
             <span class="btn-text">MEGAZORD</span>
