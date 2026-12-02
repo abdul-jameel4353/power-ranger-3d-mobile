@@ -1,0 +1,18 @@
+SAMURAI HUD UPDATE — UPLOAD FILE LIST
+
+This archive contains only the files changed for the menu, Ranger model/helmet updates, settings/audio, save flow, and intro asset. The zip preserves the repository folder paths.
+
+Files:
+  .gitignore
+  index.html
+  package.json
+  package-lock.json
+  public/sw.js
+  public/samurai-opening.mp3
+  src/audio/soundEngine.js
+  src/main.js
+  src/style.css
+  src/world/models3d.js
+
+
+Do not upload node_modules/ or dist/. GitHub Actions builds those itself.

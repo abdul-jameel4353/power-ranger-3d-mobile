@@ -24,7 +24,7 @@
     <div id="fx-overlay"></div>
 
     <!-- Skippable narrated opening sequence; gameplay stays paused until it ends or is skipped. -->
-    <section id="opening-intro" class="opening-intro" data-scene="0" role="dialog" aria-modal="true" aria-labelledby="intro-game-title">
+    <section id="opening-intro" class="opening-intro" data-scene="0" hidden role="dialog" aria-modal="true" aria-labelledby="intro-game-title">
       <div class="intro-art" aria-hidden="true">
         <div class="intro-moon"></div>
         <div class="intro-mountain intro-mountain-far"></div>
@@ -60,7 +60,112 @@
           </div>
         </footer>
       </div>
-      <audio id="intro-narration" src="/audio/samurai-opening.mp3" preload="auto" playsinline aria-hidden="true"></audio>
+      <audio id="intro-narration" src="/samurai-opening.mp3" preload="auto" playsinline aria-hidden="true"></audio>
+    </section>
+
+    <!-- Cinematic main menu; the scene behind it uses the game's existing Ranger rigs and dojo stage. -->
+    <section id="main-menu" class="main-menu" role="dialog" aria-modal="true" aria-label="Samurai Rangers main menu">
+      <div class="menu-vignette" aria-hidden="true"></div>
+      <div class="main-menu-safe">
+        <header class="main-menu-header">
+          <div class="main-menu-brand">
+            <span class="main-menu-crest" aria-hidden="true">侍</span>
+            <span class="main-menu-brand-copy"><small data-i18n="brandKicker">SHIBA CLAN · SAMURAI DIVISION</small><strong data-i18n="brandTitle">THE SIX ELEMENTS</strong></span>
+          </div>
+          <div class="main-menu-header-actions">
+            <span class="menu-build-tag"><i></i><span data-i18n="ready">READY FOR BATTLE</span></span>
+            <button id="menu-audio-toggle" class="menu-audio-toggle" type="button" aria-label="Toggle menu sound" aria-pressed="false">♫</button>
+          </div>
+        </header>
+
+        <main class="main-menu-main">
+          <section id="menu-page-home" class="menu-page menu-page-home">
+            <div class="menu-title-block">
+              <p class="menu-eyebrow" data-i18n="eyebrow">THE NIGHLOK RETURN</p>
+              <h1><span data-i18n="titleLine1">RISE OF THE</span><em data-i18n="titleLine2">SAMURAI</em></h1>
+              <p class="menu-subtitle" data-i18n="subtitle">Protect the city. Defend the seal. Stand together.</p>
+            </div>
+            <nav class="main-menu-nav" aria-label="Main menu">
+              <button id="menu-play" class="menu-option menu-option-primary" type="button">
+                <span class="menu-option-symbol" aria-hidden="true">▶</span>
+                <span class="menu-option-copy"><strong data-i18n="play">PLAY</strong><small data-i18n="playHint">BEGIN A NEW JOURNEY</small></span>
+                <span class="menu-option-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button id="menu-resume" class="menu-option" type="button" disabled aria-disabled="true">
+                <span class="menu-option-symbol" aria-hidden="true">⏵</span>
+                <span class="menu-option-copy"><strong data-i18n="resume">RESUME</strong><small id="menu-resume-hint" data-i18n="noSave">NO SAVED JOURNEY</small></span>
+                <span class="menu-option-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button id="menu-ranger-select" class="menu-option" type="button">
+                <span class="menu-option-symbol" aria-hidden="true">⚔</span>
+                <span class="menu-option-copy"><strong data-i18n="rangerSelect">RANGER SELECT</strong><small data-i18n="rangerHint">CHOOSE YOUR SAMURAI</small></span>
+                <span class="menu-option-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button id="menu-options" class="menu-option" type="button">
+                <span class="menu-option-symbol" aria-hidden="true">⚙</span>
+                <span class="menu-option-copy"><strong data-i18n="options">OPTIONS</strong><small data-i18n="optionsHint">TUNE YOUR EXPERIENCE</small></span>
+                <span class="menu-option-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button id="menu-language" class="menu-option" type="button">
+                <span class="menu-option-symbol" aria-hidden="true">文</span>
+                <span class="menu-option-copy"><strong data-i18n="language">LANGUAGE</strong><small id="menu-language-current">ENGLISH</small></span>
+                <span class="menu-option-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button id="menu-quit" class="menu-option menu-option-quit" type="button">
+                <span class="menu-option-symbol" aria-hidden="true">⏻</span>
+                <span class="menu-option-copy"><strong data-i18n="quit">QUIT</strong><small data-i18n="quitHint">EXIT THE GAME</small></span>
+                <span class="menu-option-arrow" aria-hidden="true">↗</span>
+              </button>
+            </nav>
+            <p class="menu-team-note"><span>侍</span><span data-i18n="teamNote">ONE TEAM · SIX ELEMENTS · ONE OATH</span></p>
+          </section>
+
+          <section id="menu-page-options" class="menu-page menu-page-panel hidden" aria-labelledby="menu-options-title">
+            <header class="menu-page-header"><div><p class="menu-eyebrow" data-i18n="settingsKicker">GAME SETTINGS</p><h2 id="menu-options-title" data-i18n="options">OPTIONS</h2></div><button id="menu-back-options" class="menu-back" type="button"><span aria-hidden="true">←</span><span data-i18n="back">BACK</span></button></header>
+            <div class="menu-settings-list">
+              <div class="menu-setting">
+                <div class="menu-setting-heading"><strong data-i18n="graphics">GRAPHICS</strong><span data-i18n="graphicsHint">QUALITY PRESET</span></div>
+                <div class="menu-segmented"><button id="setting-quality-low" type="button" data-quality="low" data-i18n="low">LOW</button><button id="setting-quality-high" type="button" data-quality="high" data-i18n="high">HIGH</button></div>
+              </div>
+              <label class="menu-setting">
+                <span class="menu-setting-heading"><strong data-i18n="audio">AUDIO</strong><span id="setting-volume-value">80%</span></span>
+                <input id="setting-volume" type="range" min="0" max="1" step="0.05" aria-label="Audio volume">
+              </label>
+              <label class="menu-setting">
+                <span class="menu-setting-heading"><strong data-i18n="camera">CAMERA SENSITIVITY</strong><span id="setting-camera-value">100%</span></span>
+                <input id="setting-camera" type="range" min="0.004" max="0.015" step="0.0005" aria-label="Camera sensitivity">
+              </label>
+              <label class="menu-setting">
+                <span class="menu-setting-heading"><strong data-i18n="controls">CONTROL SENSITIVITY</strong><span id="setting-controls-value">100%</span></span>
+                <input id="setting-controls" type="range" min="0.5" max="1.5" step="0.05" aria-label="Joystick sensitivity">
+              </label>
+            </div>
+            <p class="menu-page-note" data-i18n="settingsNote">Changes are saved on this device.</p>
+          </section>
+
+          <section id="menu-page-language" class="menu-page menu-page-panel hidden" aria-labelledby="menu-language-title">
+            <header class="menu-page-header"><div><p class="menu-eyebrow" data-i18n="settingsKicker">GAME SETTINGS</p><h2 id="menu-language-title" data-i18n="language">LANGUAGE</h2></div><button id="menu-back-language" class="menu-back" type="button"><span aria-hidden="true">←</span><span data-i18n="back">BACK</span></button></header>
+            <p class="menu-page-note" data-i18n="languageNote">Choose the language for the main menu.</p>
+            <div class="menu-language-list"><button id="language-en" class="menu-language-choice" type="button" data-language="en"><span>🇬🇧</span><strong>ENGLISH</strong><i>✓</i></button><button id="language-ja" class="menu-language-choice" type="button" data-language="ja"><span>🇯🇵</span><strong>日本語</strong><i>✓</i></button></div>
+          </section>
+
+          <section id="menu-page-newgame" class="menu-page menu-page-panel menu-confirm-page hidden" aria-labelledby="newgame-title">
+            <p class="menu-eyebrow" data-i18n="confirmKicker">A NEW JOURNEY</p><h2 id="newgame-title" data-i18n="newGameTitle">Begin a new journey?</h2>
+            <p data-i18n="newGameNote">This replaces the current Resume checkpoint. Your Honor, unlocked Rangers and disks stay safe.</p>
+            <div class="menu-confirm-actions"><button id="menu-confirm-newgame" class="menu-confirm-primary" type="button" data-i18n="startNew">START NEW GAME</button><button id="menu-cancel-newgame" class="menu-confirm-secondary" type="button" data-i18n="cancel">CANCEL</button></div>
+          </section>
+
+          <section id="menu-page-quit" class="menu-page menu-page-panel menu-confirm-page hidden" aria-labelledby="quit-title">
+            <p class="menu-eyebrow" data-i18n="confirmKicker">A NEW JOURNEY</p><h2 id="quit-title" data-i18n="quitTitle">Leave the battlefield?</h2>
+            <p data-i18n="quitNote">Your saved progress will be kept. Are you sure you want to quit?</p>
+            <div class="menu-confirm-actions"><button id="menu-confirm-quit" class="menu-confirm-primary menu-confirm-danger" type="button" data-i18n="quit">QUIT</button><button id="menu-cancel-quit" class="menu-confirm-secondary" type="button" data-i18n="cancel">CANCEL</button></div>
+            <p id="menu-quit-status" class="menu-page-note" aria-live="polite"></p>
+          </section>
+        </main>
+
+        <footer class="main-menu-footer"><span data-i18n="menuFooter">SHIBA HOUSE DOJO · PANORAMA CITY</span><span class="menu-footer-right">SOUND <i id="menu-sound-state">ON</i> <b>◆</b></span></footer>
+      </div>
+      <div class="menu-tagline" aria-hidden="true"><span>SAMURAI POWER...</span><strong>FOREVER!</strong></div>
     </section>
 
     <!-- Main Game HUD -->
@@ -109,6 +214,7 @@
           <div class="util-buttons" id="pause-menu" hidden>
             <div class="pause-title">GAME PAUSED</div>
             <button id="btn-resume" class="util-btn accent-gold" type="button">▶ Resume</button>
+            <button id="btn-main-menu" class="util-btn" type="button">🏠 Main Menu</button>
             <button id="btn-open-armory" class="util-btn accent-gold" type="button">
               <span>⚔️ Armory</span>
             </button>

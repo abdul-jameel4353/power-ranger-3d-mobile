@@ -9,6 +9,8 @@
     "preview": "vite preview --host 0.0.0.0 --port 5173"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
     "jszip": "^3.10.2",
     "three": "^0.187.0"
   },
