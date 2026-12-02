@@ -36,7 +36,7 @@ jobs:
           fi
           npx cap sync android
           echo "allprojects { configurations.configureEach { resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22', 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22' } }" >> android/build.gradle
-
+           sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
       - name: Build Installable Android APK & Play Store Bundle
         working-directory: ./android
         run: |
