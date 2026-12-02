@@ -1,70 +1,45 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
-function createHelmetTexture(ranger) {
+function createHelmetVisorTexture(ranger) {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
-  // Base helmet color
-  ctx.fillStyle = ranger.color;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Subtle metallic shading
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, 'rgba(255,255,255,0.28)');
-  grad.addColorStop(0.5, 'rgba(0,0,0,0)');
-  grad.addColorStop(1, 'rgba(0,0,0,0.35)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Silver/Gold mouthplate at bottom
-  ctx.fillStyle = '#d8dde6';
-  ctx.beginPath();
-  ctx.moveTo(78, 186);
-  ctx.lineTo(178, 186);
-  ctx.lineTo(162, 232);
-  ctx.lineTo(94, 232);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#ffd700';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-
-  // Gold forehead Shiba crest
-  ctx.fillStyle = '#ffd700';
-  ctx.beginPath();
-  ctx.moveTo(128, 22);
-  ctx.lineTo(148, 44);
-  ctx.lineTo(128, 62);
-  ctx.lineTo(108, 44);
-  ctx.closePath();
-  ctx.fill();
-
-  // Iconic Kanji Visor in bold black with gold & glowing outline
+  // The Samurai helmets use each Ranger's element kanji as the visor silhouette.
+  // Keep the canvas transparent so the symbol sits on the sculpted coloured shell.
+  ctx.clearRect(0, 0, 512, 512);
   ctx.save();
-  ctx.font = '900 132px serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.font = '900 360px serif';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const maxWidth = 438;
+  const metrics = ctx.measureText(ranger.kanji);
+  const width = metrics.width || 360;
+  const fitWidth = Math.min(maxWidth, width);
 
-  // Gold outer border
-  ctx.strokeStyle = '#ffd700';
-  ctx.lineWidth = 14;
-  ctx.strokeText(ranger.kanji, 128, 124);
-
-  // Glowing inner rim
-  ctx.strokeStyle = ranger.glow;
-  ctx.lineWidth = 6;
-  ctx.strokeText(ranger.kanji, 128, 124);
-
-  // Pitch black visor fill
-  ctx.fillStyle = '#07090e';
-  ctx.fillText(ranger.kanji, 128, 124);
+  // Stacked dark, silver, and Ranger-colour keylines make the kanji read as a
+  // single shaped visor, rather than a gold glyph printed on a generic faceplate.
+  ctx.strokeStyle = '#05070b';
+  ctx.lineWidth = 54;
+  ctx.strokeText(ranger.kanji, 256, 257, fitWidth);
+  ctx.strokeStyle = '#dce2eb';
+  ctx.lineWidth = 36;
+  ctx.strokeText(ranger.kanji, 256, 257, fitWidth);
+  ctx.strokeStyle = ranger.id === 'gold' ? '#2856a3' : ranger.accent;
+  ctx.lineWidth = 18;
+  ctx.strokeText(ranger.kanji, 256, 257, fitWidth);
+  ctx.fillStyle = '#05070b';
+  ctx.fillText(ranger.kanji, 256, 257, fitWidth);
   ctx.restore();
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 function createChestTexture(ranger, isSuper = false) {
@@ -131,11 +106,14 @@ function createChestTexture(ranger, isSuper = false) {
 export function createRangerRig(ranger, options = {}) {
   const isMorphed = options.isMorphed !== undefined ? options.isMorphed : true;
   const isSuper = Boolean(options.isSuper);
-  // The redesigned model is limited to the standard morphed Red Ranger.
+  // Preserve the female Ranger silhouettes; give the male morphed suits a broader,
+  // athletic build while retaining each Ranger's existing color and armor design.
+  const masculineBuild = isMorphed && ['red', 'blue', 'green', 'gold'].includes(ranger.id);
   const redDesign = ranger.id === 'red' && isMorphed && !isSuper;
 
   const root = new THREE.Group();
   root.userData.rangerId = ranger.id;
+  root.userData.bodyBuild = masculineBuild ? 'athletic' : 'original';
 
   const primaryMat = new THREE.MeshStandardMaterial({
     color: ranger.suitHex,
@@ -188,22 +166,27 @@ export function createRangerRig(ranger, options = {}) {
   root.add(hips);
 
   const pelvisMesh = new THREE.Mesh(
-    redDesign ? new THREE.CapsuleGeometry(0.19, 0.18, 4, 12) : new THREE.BoxGeometry(0.56, 0.26, 0.34),
+    redDesign
+      ? new THREE.CapsuleGeometry(masculineBuild ? 0.22 : 0.19, masculineBuild ? 0.20 : 0.18, 4, 12)
+      : new THREE.BoxGeometry(masculineBuild ? 0.62 : 0.56, masculineBuild ? 0.28 : 0.26, masculineBuild ? 0.38 : 0.34),
     blackMat
   );
   hips.add(pelvisMesh);
 
   // Samurai Hakama / Skirt side plates
   const skirtMat = isSuper ? whiteMat : primaryMat;
-  const leftSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.38), skirtMat);
-  leftSkirt.position.set(-0.28, -0.08, 0);
-  leftSkirt.rotation.z = 0.15;
+  const sidePlateGeo = masculineBuild
+    ? new THREE.BoxGeometry(0.16, 0.24, 0.32)
+    : new THREE.BoxGeometry(0.14, 0.36, 0.38);
+  const leftSkirt = new THREE.Mesh(sidePlateGeo, skirtMat);
+  leftSkirt.position.set(masculineBuild ? -0.31 : -0.28, masculineBuild ? -0.02 : -0.08, 0);
+  leftSkirt.rotation.z = masculineBuild ? 0.10 : 0.15;
   leftSkirt.visible = !redDesign;
   hips.add(leftSkirt);
 
-  const rightSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.38), skirtMat);
-  rightSkirt.position.set(0.28, -0.08, 0);
-  rightSkirt.rotation.z = -0.15;
+  const rightSkirt = new THREE.Mesh(sidePlateGeo, skirtMat);
+  rightSkirt.position.set(masculineBuild ? 0.31 : 0.28, masculineBuild ? -0.02 : -0.08, 0);
+  rightSkirt.rotation.z = masculineBuild ? -0.10 : -0.15;
   rightSkirt.visible = !redDesign;
   hips.add(rightSkirt);
 
@@ -226,11 +209,13 @@ export function createRangerRig(ranger, options = {}) {
     metalness: 0.2
   });
   const torso = new THREE.Mesh(
-    redDesign ? new THREE.CapsuleGeometry(0.27, 0.23, 6, 16) : new THREE.BoxGeometry(0.62, 0.74, 0.36),
+    redDesign
+      ? new THREE.CapsuleGeometry(0.31, 0.25, 6, 16)
+      : new THREE.BoxGeometry(masculineBuild ? 0.74 : 0.62, masculineBuild ? 0.78 : 0.74, masculineBuild ? 0.42 : 0.36),
     redDesign ? primaryMat : (isMorphed ? [primaryMat, primaryMat, primaryMat, blackMat, chestMat, primaryMat] : primaryMat)
   );
   if (redDesign) {
-    torso.scale.set(1.12, 1.0, 0.72);
+    torso.scale.set(1.24, 1.0, 0.82);
     // White-edged black diagonal sash, overlaid on the rounded chest.
     const sashOuter = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.65, 0.018), whiteMat);
     sashOuter.position.set(0, 0.0, 0.26); sashOuter.rotation.z = -0.48;
@@ -268,47 +253,36 @@ export function createRangerRig(ranger, options = {}) {
   torso.add(headGroup);
 
   if (isMorphed) {
-    const helmetTex = createHelmetTexture(ranger);
-    const helmetFaceMat = new THREE.MeshStandardMaterial({
-      map: helmetTex,
-      roughness: 0.22,
-      metalness: 0.35
-    });
-    const helmetGeo = redDesign ? new THREE.SphereGeometry(0.25, 24, 16) : new THREE.BoxGeometry(0.46, 0.5, 0.48);
-    const helmetMats = [
-      primaryMat,
-      primaryMat,
-      primaryMat,
-      blackMat,
-      helmetFaceMat,
+    const helmet = new THREE.Mesh(
+      new RoundedBoxGeometry(0.50, 0.54, 0.44, 5, 0.095),
       primaryMat
-    ];
-    const helmet = new THREE.Mesh(helmetGeo, redDesign ? primaryMat : helmetMats);
+    );
     helmet.castShadow = true;
     headGroup.add(helmet);
-    if (redDesign) {
-      helmet.scale.set(0.95, 1.08, 0.95);
-      // Layered visor silhouette: black with a thin white outline.
-      const shape = new THREE.Shape();
-      shape.moveTo(0, 0.20); shape.lineTo(0.045, 0.13);
-      shape.lineTo(0.065, 0.015); shape.lineTo(0.205, 0.11);
-      shape.lineTo(0.17, -0.055); shape.lineTo(0.06, -0.12);
-      shape.lineTo(0, -0.06); shape.lineTo(-0.06, -0.12);
-      shape.lineTo(-0.17, -0.055); shape.lineTo(-0.205, 0.11);
-      shape.lineTo(-0.065, 0.015); shape.lineTo(-0.045, 0.13); shape.closePath();
-      const rim = new THREE.Mesh(new THREE.ShapeGeometry(shape), whiteMat);
-      rim.position.z = 0.226; headGroup.add(rim);
-      const visor = new THREE.Mesh(new THREE.ShapeGeometry(shape), blackMat);
-      visor.scale.set(0.91, 0.91, 1); visor.position.z = 0.23; headGroup.add(visor);
+
+    const visorTexture = createHelmetVisorTexture(ranger);
+    const visorMaterial = new THREE.MeshStandardMaterial({
+      map: visorTexture,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.18,
+      metalness: 0.52
+    });
+    const visor = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.47), visorMaterial);
+    visor.position.set(0, -0.015, 0.228);
+    headGroup.add(visor);
+
+    // Antonio's original Gold suit keeps its navy temple accents with the gold shell.
+    if (ranger.id === 'gold') {
+      const navyMat = new THREE.MeshStandardMaterial({ color: ranger.secondarySuitHex || 0x102248, roughness: 0.3, metalness: 0.48 });
+      for (const side of [-1, 1]) {
+        const temple = new THREE.Mesh(new RoundedBoxGeometry(0.065, 0.25, 0.055, 3, 0.018), navyMat);
+        temple.position.set(side * 0.208, -0.04, 0.14);
+        temple.rotation.z = side * -0.08;
+        headGroup.add(temple);
+      }
     }
 
-    // 3D Gold Forehead Samurai Crest Horn
-    const crestGeo = new THREE.ConeGeometry(0.12, 0.26, 4);
-    const crest = new THREE.Mesh(crestGeo, goldMat);
-    crest.position.set(0, 0.22, 0.24);
-    crest.rotation.x = 0.35;
-    crest.visible = !redDesign;
-    headGroup.add(crest);
   } else {
     // Unmorphed Civilian Head + Dojo Headband
     const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.44, 0.42), skinMat);
@@ -323,16 +297,26 @@ export function createRangerRig(ranger, options = {}) {
 
   // Left Arm & Samuraizer Morpher
   const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.42, 0.28, 0);
+  leftArmPivot.position.set(masculineBuild ? -0.48 : -0.42, 0.28, 0);
   torso.add(leftArmPivot);
 
-  const upperArmGeo = redDesign ? new THREE.CapsuleGeometry(0.105, 0.19, 4, 12) : new THREE.BoxGeometry(0.2, 0.38, 0.2);
+  const upperArmGeo = redDesign
+    ? new THREE.CapsuleGeometry(0.13, 0.23, 4, 12)
+    : new THREE.BoxGeometry(masculineBuild ? 0.25 : 0.2, masculineBuild ? 0.42 : 0.38, masculineBuild ? 0.24 : 0.2);
+  if (masculineBuild) {
+    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), isSuper ? whiteMat : primaryMat);
+    shoulderCap.scale.set(1.18, 0.88, 1.05);
+    shoulderCap.position.set(0, 0.015, 0);
+    leftArmPivot.add(shoulderCap);
+  }
   const leftUpperArm = new THREE.Mesh(upperArmGeo, isSuper ? whiteMat : primaryMat);
   leftUpperArm.position.y = -0.16;
   leftArmPivot.add(leftUpperArm);
 
   const leftGauntlet = new THREE.Mesh(
-    redDesign ? new THREE.CapsuleGeometry(0.105, 0.14, 4, 12) : new THREE.BoxGeometry(0.22, 0.34, 0.22),
+    redDesign
+      ? new THREE.CapsuleGeometry(0.13, 0.17, 4, 12)
+      : new THREE.BoxGeometry(masculineBuild ? 0.26 : 0.22, masculineBuild ? 0.38 : 0.34, masculineBuild ? 0.24 : 0.22),
     isMorphed ? (ranger.id === 'gold' ? blackMat : whiteMat) : skinMat
   );
   leftGauntlet.position.y = -0.46;
@@ -349,15 +333,23 @@ export function createRangerRig(ranger, options = {}) {
 
   // Right Arm & Spin Sword / Mega Weapon
   const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.42, 0.28, 0);
+  rightArmPivot.position.set(masculineBuild ? 0.48 : 0.42, 0.28, 0);
   torso.add(rightArmPivot);
 
+  if (masculineBuild) {
+    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), isSuper ? whiteMat : primaryMat);
+    shoulderCap.scale.set(1.18, 0.88, 1.05);
+    shoulderCap.position.set(0, 0.015, 0);
+    rightArmPivot.add(shoulderCap);
+  }
   const rightUpperArm = new THREE.Mesh(upperArmGeo, isSuper ? whiteMat : primaryMat);
   rightUpperArm.position.y = -0.16;
   rightArmPivot.add(rightUpperArm);
 
   const rightGauntlet = new THREE.Mesh(
-    redDesign ? new THREE.CapsuleGeometry(0.105, 0.14, 4, 12) : new THREE.BoxGeometry(0.22, 0.34, 0.22),
+    redDesign
+      ? new THREE.CapsuleGeometry(0.13, 0.17, 4, 12)
+      : new THREE.BoxGeometry(masculineBuild ? 0.26 : 0.22, masculineBuild ? 0.38 : 0.34, masculineBuild ? 0.24 : 0.22),
     isMorphed ? (ranger.id === 'gold' ? blackMat : whiteMat) : skinMat
   );
   rightGauntlet.position.y = -0.46;
@@ -414,15 +406,19 @@ export function createRangerRig(ranger, options = {}) {
 
   // Legs
   const leftLegPivot = new THREE.Group();
-  leftLegPivot.position.set(-0.18, -0.1, 0);
+  leftLegPivot.position.set(masculineBuild ? -0.20 : -0.18, -0.1, 0);
   hips.add(leftLegPivot);
 
-  const thighGeo = redDesign ? new THREE.CapsuleGeometry(0.115, 0.23, 4, 12) : new THREE.BoxGeometry(0.23, 0.46, 0.24);
+  const thighGeo = redDesign
+    ? new THREE.CapsuleGeometry(0.14, 0.28, 4, 12)
+    : new THREE.BoxGeometry(masculineBuild ? 0.28 : 0.23, masculineBuild ? 0.50 : 0.46, masculineBuild ? 0.28 : 0.24);
   const leftThigh = new THREE.Mesh(thighGeo, blackMat);
   leftThigh.position.y = -0.22;
   leftLegPivot.add(leftThigh);
 
-  const bootGeo = redDesign ? new THREE.CapsuleGeometry(0.12, 0.22, 4, 12) : new THREE.BoxGeometry(0.24, 0.46, 0.28);
+  const bootGeo = redDesign
+    ? new THREE.CapsuleGeometry(0.14, 0.26, 4, 12)
+    : new THREE.BoxGeometry(masculineBuild ? 0.28 : 0.24, masculineBuild ? 0.48 : 0.46, masculineBuild ? 0.32 : 0.28);
   const leftBoot = new THREE.Mesh(
     bootGeo,
     redDesign ? primaryMat : (isMorphed ? (ranger.id === 'gold' ? goldMat : whiteMat) : blackMat)
@@ -431,7 +427,7 @@ export function createRangerRig(ranger, options = {}) {
   leftLegPivot.add(leftBoot);
 
   const rightLegPivot = new THREE.Group();
-  rightLegPivot.position.set(0.18, -0.1, 0);
+  rightLegPivot.position.set(masculineBuild ? 0.20 : 0.18, -0.1, 0);
   hips.add(rightLegPivot);
 
   const rightThigh = new THREE.Mesh(thighGeo, blackMat);
