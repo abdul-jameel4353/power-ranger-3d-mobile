@@ -131,6 +131,8 @@ function createChestTexture(ranger, isSuper = false) {
 export function createRangerRig(ranger, options = {}) {
   const isMorphed = options.isMorphed !== undefined ? options.isMorphed : true;
   const isSuper = Boolean(options.isSuper);
+  // The redesigned model is limited to the standard morphed Red Ranger.
+  const redDesign = ranger.id === 'red' && isMorphed && !isSuper;
 
   const root = new THREE.Group();
   root.userData.rangerId = ranger.id;
@@ -186,7 +188,7 @@ export function createRangerRig(ranger, options = {}) {
   root.add(hips);
 
   const pelvisMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.56, 0.26, 0.34),
+    redDesign ? new THREE.CapsuleGeometry(0.19, 0.18, 4, 12) : new THREE.BoxGeometry(0.56, 0.26, 0.34),
     blackMat
   );
   hips.add(pelvisMesh);
@@ -196,11 +198,13 @@ export function createRangerRig(ranger, options = {}) {
   const leftSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.38), skirtMat);
   leftSkirt.position.set(-0.28, -0.08, 0);
   leftSkirt.rotation.z = 0.15;
+  leftSkirt.visible = !redDesign;
   hips.add(leftSkirt);
 
   const rightSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.38), skirtMat);
   rightSkirt.position.set(0.28, -0.08, 0);
   rightSkirt.rotation.z = -0.15;
+  rightSkirt.visible = !redDesign;
   hips.add(rightSkirt);
 
   // Super Samurai Flowing Haori Coat Tails
@@ -222,9 +226,22 @@ export function createRangerRig(ranger, options = {}) {
     metalness: 0.2
   });
   const torso = new THREE.Mesh(
-    new THREE.BoxGeometry(0.62, 0.74, 0.36),
-    isMorphed ? [primaryMat, primaryMat, primaryMat, blackMat, chestMat, primaryMat] : primaryMat
+    redDesign ? new THREE.CapsuleGeometry(0.27, 0.23, 6, 16) : new THREE.BoxGeometry(0.62, 0.74, 0.36),
+    redDesign ? primaryMat : (isMorphed ? [primaryMat, primaryMat, primaryMat, blackMat, chestMat, primaryMat] : primaryMat)
   );
+  if (redDesign) {
+    torso.scale.set(1.12, 1.0, 0.72);
+    // White-edged black diagonal sash, overlaid on the rounded chest.
+    const sashOuter = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.65, 0.018), whiteMat);
+    sashOuter.position.set(0, 0.0, 0.26); sashOuter.rotation.z = -0.48;
+    torso.add(sashOuter);
+    const sashInner = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.65, 0.02), blackMat);
+    sashInner.position.set(0, 0, 0.015); sashOuter.add(sashInner);
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.105, 20), goldMat);
+    belt.scale.z = 0.75; belt.position.y = -0.3; torso.add(belt);
+    const buckle = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.025, 20), goldMat);
+    buckle.rotation.x = Math.PI / 2; buckle.position.set(0, -0.3, 0.205); torso.add(buckle);
+  }
   torso.position.y = 0.48;
   torso.castShadow = true;
   hips.add(torso);
@@ -257,7 +274,7 @@ export function createRangerRig(ranger, options = {}) {
       roughness: 0.22,
       metalness: 0.35
     });
-    const helmetGeo = new THREE.BoxGeometry(0.46, 0.5, 0.48);
+    const helmetGeo = redDesign ? new THREE.SphereGeometry(0.25, 24, 16) : new THREE.BoxGeometry(0.46, 0.5, 0.48);
     const helmetMats = [
       primaryMat,
       primaryMat,
@@ -266,15 +283,31 @@ export function createRangerRig(ranger, options = {}) {
       helmetFaceMat,
       primaryMat
     ];
-    const helmet = new THREE.Mesh(helmetGeo, helmetMats);
+    const helmet = new THREE.Mesh(helmetGeo, redDesign ? primaryMat : helmetMats);
     helmet.castShadow = true;
     headGroup.add(helmet);
+    if (redDesign) {
+      helmet.scale.set(0.95, 1.08, 0.95);
+      // Layered visor silhouette: black with a thin white outline.
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0.20); shape.lineTo(0.045, 0.13);
+      shape.lineTo(0.065, 0.015); shape.lineTo(0.205, 0.11);
+      shape.lineTo(0.17, -0.055); shape.lineTo(0.06, -0.12);
+      shape.lineTo(0, -0.06); shape.lineTo(-0.06, -0.12);
+      shape.lineTo(-0.17, -0.055); shape.lineTo(-0.205, 0.11);
+      shape.lineTo(-0.065, 0.015); shape.lineTo(-0.045, 0.13); shape.closePath();
+      const rim = new THREE.Mesh(new THREE.ShapeGeometry(shape), whiteMat);
+      rim.position.z = 0.226; headGroup.add(rim);
+      const visor = new THREE.Mesh(new THREE.ShapeGeometry(shape), blackMat);
+      visor.scale.set(0.91, 0.91, 1); visor.position.z = 0.23; headGroup.add(visor);
+    }
 
     // 3D Gold Forehead Samurai Crest Horn
     const crestGeo = new THREE.ConeGeometry(0.12, 0.26, 4);
     const crest = new THREE.Mesh(crestGeo, goldMat);
     crest.position.set(0, 0.22, 0.24);
     crest.rotation.x = 0.35;
+    crest.visible = !redDesign;
     headGroup.add(crest);
   } else {
     // Unmorphed Civilian Head + Dojo Headband
@@ -293,13 +326,13 @@ export function createRangerRig(ranger, options = {}) {
   leftArmPivot.position.set(-0.42, 0.28, 0);
   torso.add(leftArmPivot);
 
-  const upperArmGeo = new THREE.BoxGeometry(0.2, 0.38, 0.2);
+  const upperArmGeo = redDesign ? new THREE.CapsuleGeometry(0.105, 0.19, 4, 12) : new THREE.BoxGeometry(0.2, 0.38, 0.2);
   const leftUpperArm = new THREE.Mesh(upperArmGeo, isSuper ? whiteMat : primaryMat);
   leftUpperArm.position.y = -0.16;
   leftArmPivot.add(leftUpperArm);
 
   const leftGauntlet = new THREE.Mesh(
-    new THREE.BoxGeometry(0.22, 0.34, 0.22),
+    redDesign ? new THREE.CapsuleGeometry(0.105, 0.14, 4, 12) : new THREE.BoxGeometry(0.22, 0.34, 0.22),
     isMorphed ? (ranger.id === 'gold' ? blackMat : whiteMat) : skinMat
   );
   leftGauntlet.position.y = -0.46;
@@ -324,7 +357,7 @@ export function createRangerRig(ranger, options = {}) {
   rightArmPivot.add(rightUpperArm);
 
   const rightGauntlet = new THREE.Mesh(
-    new THREE.BoxGeometry(0.22, 0.34, 0.22),
+    redDesign ? new THREE.CapsuleGeometry(0.105, 0.14, 4, 12) : new THREE.BoxGeometry(0.22, 0.34, 0.22),
     isMorphed ? (ranger.id === 'gold' ? blackMat : whiteMat) : skinMat
   );
   rightGauntlet.position.y = -0.46;
@@ -384,15 +417,15 @@ export function createRangerRig(ranger, options = {}) {
   leftLegPivot.position.set(-0.18, -0.1, 0);
   hips.add(leftLegPivot);
 
-  const thighGeo = new THREE.BoxGeometry(0.23, 0.46, 0.24);
+  const thighGeo = redDesign ? new THREE.CapsuleGeometry(0.115, 0.23, 4, 12) : new THREE.BoxGeometry(0.23, 0.46, 0.24);
   const leftThigh = new THREE.Mesh(thighGeo, blackMat);
   leftThigh.position.y = -0.22;
   leftLegPivot.add(leftThigh);
 
-  const bootGeo = new THREE.BoxGeometry(0.24, 0.46, 0.28);
+  const bootGeo = redDesign ? new THREE.CapsuleGeometry(0.12, 0.22, 4, 12) : new THREE.BoxGeometry(0.24, 0.46, 0.28);
   const leftBoot = new THREE.Mesh(
     bootGeo,
-    isMorphed ? (ranger.id === 'gold' ? goldMat : whiteMat) : blackMat
+    redDesign ? primaryMat : (isMorphed ? (ranger.id === 'gold' ? goldMat : whiteMat) : blackMat)
   );
   leftBoot.position.set(0, -0.64, 0.02);
   leftLegPivot.add(leftBoot);
@@ -407,7 +440,7 @@ export function createRangerRig(ranger, options = {}) {
 
   const rightBoot = new THREE.Mesh(
     bootGeo,
-    isMorphed ? (ranger.id === 'gold' ? goldMat : whiteMat) : blackMat
+    redDesign ? primaryMat : (isMorphed ? (ranger.id === 'gold' ? goldMat : whiteMat) : blackMat)
   );
   rightBoot.position.set(0, -0.64, 0.02);
   rightLegPivot.add(rightBoot);
