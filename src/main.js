@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { App } from '@capacitor/app';
 import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
 import { sound } from './audio/soundEngine.js';
 import { createRangerRig, createMegazordRig, createEnemyRig } from './world/models3d.js';
@@ -13,6 +14,48 @@ if ('serviceWorker' in navigator) {
 }
 
 const SAVE_KEY = 'pr_samurai_3d_save_v1';
+const DEFAULT_SETTINGS = {
+  quality: 'high', volume: 0.8, cameraSensitivity: 0.0075,
+  controlSensitivity: 1, language: 'en'
+};
+
+const MENU_COPY = {
+  en: {
+    brandKicker: 'SHIBA CLAN · SAMURAI DIVISION', brandTitle: 'THE SIX ELEMENTS', ready: 'READY FOR BATTLE',
+    eyebrow: 'THE NIGHLOK RETURN', titleLine1: 'POWER RANGERS', titleLine2: 'SAMURAI', subtitle: 'Protect the city. Defend the seal. Stand together.',
+    play: 'PLAY', playHint: 'BEGIN A NEW JOURNEY', resume: 'RESUME', noSave: 'NO SAVED JOURNEY', continueHint: 'CONTINUE · WAVE {wave}',
+    rangerSelect: 'RANGER SELECT', rangerHint: 'CHOOSE YOUR SAMURAI', options: 'OPTIONS', optionsHint: 'TUNE YOUR EXPERIENCE',
+    language: 'LANGUAGE', quit: 'QUIT', quitHint: 'EXIT THE GAME', teamNote: 'ONE TEAM · SIX ELEMENTS · ONE OATH',
+    settingsKicker: 'GAME SETTINGS', back: 'BACK', graphics: 'GRAPHICS', graphicsHint: 'QUALITY PRESET', low: 'LOW', high: 'HIGH',
+    audio: 'AUDIO VOLUME', camera: 'CAMERA SENSITIVITY', controls: 'JOYSTICK SENSITIVITY', settingsNote: 'Changes are saved on this device.',
+    languageNote: 'Choose the language for the main menu.', confirmKicker: 'CONFIRM YOUR CHOICE', newGameTitle: 'Begin a new journey?',
+    newGameNote: 'This replaces the current Resume checkpoint. Your Honor, unlocked Rangers and disks stay safe.',
+    startNew: 'START NEW GAME', cancel: 'CANCEL', quitTitle: 'Leave the battlefield?',
+    quitNote: 'Your saved progress will be kept. Are you sure you want to quit?',
+    menuFooter: 'SHIBA HOUSE DOJO · PANORAMA CITY', sound: 'SOUND', muteLabel: 'Toggle menu sound',
+    quitBrowserFallback: 'The browser cannot close itself. Use your browser or Android Back button to exit.'
+  },
+  ja: {
+    brandKicker: '志葉家 · 侍の部隊', brandTitle: '六つの元素', ready: '戦いの準備完了',
+    eyebrow: 'ナイロックが戻ってきた', titleLine1: 'パワーレンジャー', titleLine2: 'サムライ', subtitle: '街を守れ。封印を守れ。心をひとつに。',
+    play: 'プレイ', playHint: '新しい旅を始める', resume: '再開', noSave: 'セーブデータなし', continueHint: '続きから · 第{wave}波',
+    rangerSelect: 'レンジャー選択', rangerHint: '侍を選ぶ', options: 'オプション', optionsHint: 'ゲーム設定',
+    language: '言語', quit: '終了', quitHint: 'ゲームを終了する', teamNote: '一つのチーム · 六つの元素 · 一つの誓い',
+    settingsKicker: 'ゲーム設定', back: '戻る', graphics: 'グラフィック', graphicsHint: '画質設定', low: '低', high: '高',
+    audio: '音量', camera: 'カメラ感度', controls: 'ジョイスティック感度', settingsNote: '設定はこの端末に保存されます。',
+    languageNote: 'メインメニューの言語を選んでください。', confirmKicker: '選択を確認', newGameTitle: '新しい旅を始めますか？',
+    newGameNote: '現在の再開ポイントは置き換わります。誉、解放したレンジャーとディスクは保持されます。',
+    startNew: '新しいゲームを始める', cancel: 'キャンセル', quitTitle: '戦場を離れますか？',
+    quitNote: 'セーブデータは保持されます。ゲームを終了しますか？',
+    menuFooter: '志葉家道場 · パノラマシティ', sound: '音声', muteLabel: 'メニュー音声を切り替える',
+    quitBrowserFallback: 'ブラウザーは自動で閉じられません。ブラウザーまたはAndroidの戻るボタンで終了してください。'
+  }
+};
+
+function safeNumber(value, fallback, min, max) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
 
 const INTRO_CHAPTERS = [
   { at: 0.00, scene: '0', title: 'AN ANCIENT THREAT', caption: 'Long before the city lights, the Nighlok rose from the deep and threatened to drown the world in darkness.' },
@@ -28,12 +71,19 @@ class SamuraiSimulatorGame {
     this.paused = true;
     this.introFinished = false;
     this.introChapterIndex = -1;
+    this.gameplayActive = false;
+    this.menuSceneActive = true;
+    this.pendingNewGame = false;
+    this.pendingNextWaveIndex = null;
+    this.returnToMenuAfterModal = false;
+    this.sessionSaveTimer = 0;
     this.enemyHud = new Map();
     this.container = document.getElementById('canvas-container');
     this.fxOverlay = document.getElementById('fx-overlay');
 
     // Load or initialize persistent state
     this.saveData = this._loadSave();
+    this.settings = this.saveData.settings;
     this.sandboxMode = Boolean(this.saveData.sandboxMode);
 
     // Current player selections
@@ -95,7 +145,8 @@ class SamuraiSimulatorGame {
     this._rebuildPlayerModel();
     this._initControls();
     this._initUI();
-    this._spawnWave(this.currentWaveIndex);
+    this._createMainMenuScene();
+    this._enterMainMenu({ initial: true });
 
     this.lastTime = performance.now();
     this._animate = this._animate.bind(this);
@@ -107,18 +158,28 @@ class SamuraiSimulatorGame {
       const raw = localStorage.getItem(SAVE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const savedSettings = parsed.settings || {};
+        const session = parsed.session?.active === true ? parsed.session : null;
         return {
           honor: parsed.honor ?? 200,
-          unlockedRangers: parsed.unlockedRangers || ['red'],
-          unlockedDisks: parsed.unlockedDisks || ['standard_disk'],
+          unlockedRangers: Array.isArray(parsed.unlockedRangers) ? parsed.unlockedRangers : ['red'],
+          unlockedDisks: Array.isArray(parsed.unlockedDisks) ? parsed.unlockedDisks : ['standard_disk'],
           currentRangerId: parsed.currentRangerId || 'red',
           currentDiskId: parsed.currentDiskId || 'standard_disk',
           stageId: parsed.stageId || 'dojo',
-          sandboxMode: parsed.sandboxMode ?? false
+          sandboxMode: parsed.sandboxMode ?? false,
+          settings: {
+            quality: savedSettings.quality === 'low' ? 'low' : DEFAULT_SETTINGS.quality,
+            volume: safeNumber(savedSettings.volume, DEFAULT_SETTINGS.volume, 0, 1),
+            cameraSensitivity: safeNumber(savedSettings.cameraSensitivity, DEFAULT_SETTINGS.cameraSensitivity, 0.004, 0.015),
+            controlSensitivity: safeNumber(savedSettings.controlSensitivity, DEFAULT_SETTINGS.controlSensitivity, 0.5, 1.5),
+            language: savedSettings.language === 'ja' ? 'ja' : 'en'
+          },
+          session
         };
       }
     } catch (e) {
-      // ignore storage errors
+      // Corrupt or unavailable local storage must never prevent starting a new game.
     }
     return {
       honor: 200,
@@ -127,12 +188,52 @@ class SamuraiSimulatorGame {
       currentRangerId: 'red',
       currentDiskId: 'standard_disk',
       stageId: 'dojo',
-      sandboxMode: false
+      sandboxMode: false,
+      settings: { ...DEFAULT_SETTINGS },
+      session: null
     };
+  }
+
+  _captureGameSession() {
+    if (!this.gameplayActive) return this.saveData.session || null;
+    const nextWave = Number.isInteger(this.pendingNextWaveIndex) ? this.pendingNextWaveIndex : null;
+    return {
+      active: true,
+      currentWaveIndex: nextWave ?? this.currentWaveIndex,
+      stageId: this.stageId,
+      rangerId: this.currentRanger.id,
+      diskId: this.currentDisk.id,
+      hp: this.hp,
+      symbolPower: this.symbolPower,
+      zordGauge: this.zordGauge,
+      isMorphed: this.isMorphed,
+      isSuperSamurai: this.isSuperSamurai,
+      isMegazord: this.isMegazord,
+      megazordTimer: this.megazordTimer,
+      playerPosition: this.playerPos.toArray(),
+      playerYaw: this.playerYaw,
+      enemyStates: nextWave === null ? this.enemies.map((enemy) => ({
+        type: enemy.type,
+        hp: enemy.hp,
+        maxHp: enemy.maxHp,
+        position: enemy.pos.toArray(),
+        isGiant: enemy.isGiant,
+        attackCooldown: enemy.attackCooldown,
+        walkPhase: enemy.walkPhase
+      })) : [],
+      savedAt: Date.now()
+    };
+  }
+
+  _hasSavedGame() {
+    const session = this.saveData.session;
+    return Boolean(session?.active && Number.isInteger(session.currentWaveIndex));
   }
 
   _persistSave() {
     try {
+      const session = this.gameplayActive ? this._captureGameSession() : this.saveData.session || null;
+      this.saveData.session = session;
       localStorage.setItem(
         SAVE_KEY,
         JSON.stringify({
@@ -142,11 +243,14 @@ class SamuraiSimulatorGame {
           currentRangerId: this.currentRanger.id,
           currentDiskId: this.currentDisk.id,
           stageId: this.stageId,
-          sandboxMode: this.sandboxMode
+          sandboxMode: this.sandboxMode,
+          settings: this.settings,
+          session
         })
       );
+      this._updateResumeButton?.();
     } catch (e) {
-      // ignore
+      // ignore storage errors
     }
   }
 
@@ -196,10 +300,442 @@ class SamuraiSimulatorGame {
     this.scene.add(dirLight);
 
     window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
-      this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      if (this.menuSceneActive && this.menuRangerGroup) this._layoutMainMenuScene();
+      else {
+        this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        this.camera.updateProjectionMatrix();
+      }
     });
+  }
+
+  _createMainMenuScene() {
+    // A restrained painted twilight dome complements the existing Shiba Dojo stage.
+    const skyCanvas = document.createElement('canvas');
+    skyCanvas.width = 512; skyCanvas.height = 256;
+    const ctx = skyCanvas.getContext('2d');
+    const skyGradient = ctx.createLinearGradient(0, 0, 0, 256);
+    skyGradient.addColorStop(0, '#10152b');
+    skyGradient.addColorStop(0.40, '#302138');
+    skyGradient.addColorStop(0.70, '#9e4552');
+    skyGradient.addColorStop(1, '#e49a69');
+    ctx.fillStyle = skyGradient; ctx.fillRect(0, 0, 512, 256);
+    const sunGlow = ctx.createRadialGradient(370, 168, 4, 370, 168, 76);
+    sunGlow.addColorStop(0, '#ffe4a8cc'); sunGlow.addColorStop(0.35, '#ef9b70aa'); sunGlow.addColorStop(1, '#ef9b7000');
+    ctx.fillStyle = sunGlow; ctx.fillRect(270, 68, 200, 200);
+    ctx.fillStyle = '#ffe4ae'; ctx.globalAlpha = 0.72; ctx.beginPath(); ctx.arc(370, 168, 28, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    let seed = 843;
+    for (let i = 0; i < 65; i++) {
+      seed = (seed * 16807) % 2147483647;
+      const x = (seed % 512);
+      seed = (seed * 16807) % 2147483647;
+      const y = (seed % 135);
+      ctx.fillStyle = '#fff0cf'; ctx.globalAlpha = 0.18 + (seed % 60) / 100;
+      ctx.fillRect(x, y, i % 4 === 0 ? 2 : 1, i % 4 === 0 ? 2 : 1);
+    }
+    ctx.globalAlpha = 1;
+    const skyTexture = new THREE.CanvasTexture(skyCanvas);
+    skyTexture.colorSpace = THREE.SRGBColorSpace;
+    this.menuSky = new THREE.Mesh(
+      new THREE.SphereGeometry(96, 32, 18),
+      new THREE.MeshBasicMaterial({ map: skyTexture, side: THREE.BackSide, depthWrite: false, fog: false })
+    );
+    this.menuSky.name = 'cinematic_menu_sky';
+    this.scene.add(this.menuSky);
+
+    this.menuLightGroup = new THREE.Group();
+    const redRim = new THREE.PointLight(0xe32b40, 3.8, 28, 2);
+    redRim.position.set(-3, 5, 5);
+    const goldRim = new THREE.PointLight(0xffc65a, 3.1, 30, 2);
+    goldRim.position.set(3, 7, -7);
+    const blueRim = new THREE.PointLight(0x4598ff, 1.6, 22, 2);
+    blueRim.position.set(8, 4, 1);
+    this.menuLightGroup.add(redRim, goldRim, blueRim);
+    this.scene.add(this.menuLightGroup);
+
+    this.menuRangerGroup = new THREE.Group();
+    this.menuRangerGroup.name = 'six_ranger_title_formation';
+    this.scene.add(this.menuRangerGroup);
+    const poseMap = {
+      red:    { leftX: -0.16, leftZ: 0.25, rightX: -0.62, rightZ: -0.30, torsoY: 0.02, yaw: 0.02 },
+      blue:   { leftX: -0.20, leftZ: -0.22, rightX: -0.95, rightZ: -0.38, torsoY: -0.05, yaw: 0.14 },
+      green:  { leftX: -0.14, leftZ: 0.18, rightX: -0.78, rightZ: 0.42, torsoY: 0.04, yaw: -0.14 },
+      yellow: { leftX: -0.30, leftZ: 0.20, rightX: -0.52, rightZ: -0.25, torsoY: 0.02, yaw: 0.12 },
+      pink:   { leftX: -0.24, leftZ: -0.18, rightX: -0.72, rightZ: 0.32, torsoY: -0.02, yaw: -0.12 },
+      gold:   { leftX: -0.08, leftZ: 0.25, rightX: -0.88, rightZ: -0.18, torsoY: 0.00, yaw: 0.00 }
+    };
+    this.menuRangers = RANGERS.map((ranger, index) => {
+      // Reuse the game's actual model builder, element textures, helmet and suit materials.
+      const rig = createRangerRig(ranger, { isMorphed: true, isSuper: false });
+      const pose = poseMap[ranger.id];
+      const parts = rig.userData.parts;
+      parts.leftArmPivot.rotation.x = pose.leftX;
+      parts.leftArmPivot.rotation.z = pose.leftZ;
+      parts.rightArmPivot.rotation.x = pose.rightX;
+      parts.rightArmPivot.rotation.z = pose.rightZ;
+      parts.torso.rotation.y = pose.torsoY;
+      rig.rotation.y = pose.yaw;
+      this.menuRangerGroup.add(rig);
+      return { ranger, rig, pose, phase: index * 1.13, basePosition: new THREE.Vector3(), baseScale: 1, weaponY: 0 };
+    });
+
+    // Small raised dais marks Gold's far, elevated position without altering the Ranger model.
+    this.goldDais = new THREE.Group();
+    const daisStone = new THREE.MeshStandardMaterial({ color: 0x29242b, roughness: 0.52, metalness: 0.35 });
+    const daisGold = new THREE.MeshStandardMaterial({ color: 0xb78b3d, roughness: 0.24, metalness: 0.82, emissive: 0x35220a });
+    const daisColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.88, 2.2, 8), daisStone);
+    daisColumn.position.y = 1.08;
+    daisColumn.castShadow = true; daisColumn.receiveShadow = true;
+    const daisCap = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 0.94, 0.22, 8), daisGold);
+    daisCap.position.y = 2.27; daisCap.castShadow = true;
+    const daisRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.035, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
+    daisRing.rotation.x = Math.PI / 2; daisRing.position.y = 2.39;
+    this.goldDais.add(daisColumn, daisCap, daisRing);
+    this.menuRangerGroup.add(this.goldDais);
+    this._layoutMainMenuScene();
+  }
+
+  _layoutMainMenuScene() {
+    if (!this.menuRangerGroup) return;
+    const portrait = window.innerHeight > window.innerWidth;
+    const centerX = portrait ? 0 : 3.0;
+    const formation = portrait ? {
+      red: [0, 0, 1.10, 0.80], blue: [-0.82, 0, 0.28, 0.68], green: [0.82, 0, 0.28, 0.68],
+      yellow: [-1.28, 0, -1.12, 0.60], pink: [1.28, 0, -1.12, 0.60], gold: [0, 2.34, -4.15, 0.69]
+    } : {
+      red: [centerX, 0, 1.10, 1.18], blue: [centerX - 1.92, 0, 0.05, 0.98], green: [centerX + 1.92, 0, 0.05, 0.98],
+      yellow: [centerX - 2.75, 0, -1.92, 0.84], pink: [centerX + 2.75, 0, -1.92, 0.84], gold: [centerX, 2.48, -6.15, 0.86]
+    };
+    for (const entry of this.menuRangers) {
+      const [x, y, z, scale] = formation[entry.ranger.id];
+      entry.basePosition.set(x, y, z);
+      entry.baseScale = scale;
+      entry.rig.position.copy(entry.basePosition);
+      entry.rig.scale.setScalar(scale);
+    }
+    const gold = formation.gold;
+    this.goldDais.position.set(gold[0], gold[1] - 2.39, gold[2]);
+
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.camera.aspect = aspect;
+    this.camera.fov = portrait ? 44 : 46;
+    this.camera.updateProjectionMatrix();
+    this.menuCameraBase = portrait
+      ? { position: new THREE.Vector3(0, 2.65, 11.55), target: new THREE.Vector3(0, -0.35, -0.55) }
+      : { position: new THREE.Vector3(centerX, 4.55, 11.1), target: new THREE.Vector3(centerX, 2.32, -0.85) };
+    this.camera.position.copy(this.menuCameraBase.position);
+    this.camera.lookAt(this.menuCameraBase.target);
+  }
+
+  _updateMainMenuScene(dt, elapsed) {
+    for (const entry of this.menuRangers) {
+      const { rig, pose, phase, basePosition } = entry;
+      const sway = Math.sin(elapsed * 0.74 + phase);
+      const breath = Math.sin(elapsed * 1.55 + phase) * 0.022;
+      rig.position.set(basePosition.x, basePosition.y + breath, basePosition.z);
+      const parts = rig.userData.parts;
+      parts.torso.rotation.y = pose.torsoY + sway * 0.025;
+      parts.torso.rotation.z = Math.sin(elapsed * 0.58 + phase) * 0.012;
+      parts.headGroup.rotation.y = sway * 0.055;
+      parts.leftArmPivot.rotation.x = pose.leftX + Math.sin(elapsed * 0.82 + phase) * 0.026;
+      const weaponBeat = Math.pow(Math.max(0, Math.sin(elapsed * 0.31 + phase)), 14);
+      parts.rightArmPivot.rotation.x = pose.rightX + Math.sin(elapsed * 0.62 + phase) * 0.035 - weaponBeat * 0.10;
+      parts.rightArmPivot.rotation.z = pose.rightZ + Math.sin(elapsed * 0.54 + phase) * 0.022;
+      parts.weaponGroup.rotation.y = Math.sin(elapsed * 0.72 + phase) * 0.065;
+      parts.powerDisk.rotation.y += dt * (0.7 + weaponBeat * 1.1);
+      parts.auraRing.rotation.z += dt * 0.22;
+    }
+    for (const petal of this.ambientParticles) {
+      petal.mesh.position.x += petal.vx * dt;
+      petal.mesh.position.y += petal.vy * dt;
+      petal.mesh.position.z += petal.vz * dt;
+      petal.mesh.rotation.x += dt * 1.5;
+      petal.mesh.rotation.y += dt * 1.2;
+      if (petal.mesh.position.y < 0.1) petal.mesh.position.y = 14;
+    }
+    if (this.menuCameraBase) {
+      const drift = this.menuCameraBase.position;
+      const target = this.menuCameraBase.target;
+      this.camera.position.set(drift.x + Math.sin(elapsed * 0.11) * 0.11, drift.y + Math.sin(elapsed * 0.19) * 0.035, drift.z);
+      this.camera.lookAt(target.x + Math.sin(elapsed * 0.08) * 0.05, target.y, target.z);
+    }
+  }
+
+  _applySettings() {
+    if (this.renderer) {
+      const high = this.settings?.quality !== 'low';
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 1.65 : 1));
+      this.renderer.shadowMap.enabled = high;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    sound.setVolume?.(this.settings?.volume ?? DEFAULT_SETTINGS.volume);
+    if (this.introAudio) {
+      this.introAudio.volume = this.settings?.volume ?? DEFAULT_SETTINGS.volume;
+      this.introAudio.muted = sound.muted;
+    }
+  }
+
+  _syncSettingsForm() {
+    const volume = document.getElementById('setting-volume');
+    const camera = document.getElementById('setting-camera');
+    const controls = document.getElementById('setting-controls');
+    if (!volume || !camera || !controls) return;
+    volume.value = String(this.settings.volume);
+    camera.value = String(this.settings.cameraSensitivity);
+    controls.value = String(this.settings.controlSensitivity);
+    document.getElementById('setting-volume-value').textContent = `${Math.round(this.settings.volume * 100)}%`;
+    document.getElementById('setting-camera-value').textContent = `${Math.round(this.settings.cameraSensitivity / DEFAULT_SETTINGS.cameraSensitivity * 100)}%`;
+    document.getElementById('setting-controls-value').textContent = `${Math.round(this.settings.controlSensitivity * 100)}%`;
+    document.querySelectorAll('[data-quality]').forEach((button) => {
+      const selected = button.dataset.quality === this.settings.quality;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+  }
+
+  _applyMenuLanguage() {
+    const language = this.settings?.language === 'ja' ? 'ja' : 'en';
+    const strings = MENU_COPY[language];
+    document.querySelectorAll('#main-menu [data-i18n]').forEach((node) => {
+      const value = strings[node.dataset.i18n];
+      if (value !== undefined) node.textContent = value;
+    });
+    const current = document.getElementById('menu-language-current');
+    if (current) current.textContent = language === 'ja' ? '日本語' : 'ENGLISH';
+    const menuAudio = document.getElementById('menu-audio-toggle');
+    if (menuAudio) menuAudio.setAttribute('aria-label', strings.muteLabel);
+    document.querySelectorAll('[data-language]').forEach((button) => {
+      const selected = button.dataset.language === language;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    document.getElementById('setting-volume')?.setAttribute('aria-label', strings.audio);
+    document.getElementById('setting-camera')?.setAttribute('aria-label', strings.camera);
+    document.getElementById('setting-controls')?.setAttribute('aria-label', strings.controls);
+    this._updateResumeButton();
+  }
+
+  _updateMenuAudioButton() {
+    const muted = Boolean(sound.muted);
+    const button = document.getElementById('menu-audio-toggle');
+    if (button) {
+      button.textContent = muted ? '♪' : '♫';
+      button.setAttribute('aria-pressed', String(muted));
+    }
+    const state = document.getElementById('menu-sound-state');
+    if (state) state.textContent = muted ? 'OFF' : 'ON';
+  }
+
+  _updateResumeButton() {
+    const button = document.getElementById('menu-resume');
+    const hint = document.getElementById('menu-resume-hint');
+    if (!button || !hint || !this.saveData) return;
+    const available = this._hasSavedGame();
+    button.disabled = !available;
+    button.setAttribute('aria-disabled', String(!available));
+    const strings = MENU_COPY[this.settings?.language === 'ja' ? 'ja' : 'en'];
+    hint.textContent = available
+      ? strings.continueHint.replace('{wave}', String((this.saveData.session.currentWaveIndex || 0) + 1))
+      : strings.noSave;
+  }
+
+  _showMenuPage(page) {
+    if (!this.mainMenuElement) return;
+    this.mainMenuElement.hidden = false;
+    const id = page === 'home' ? 'menu-page-home' : `menu-page-${page}`;
+    document.querySelectorAll('#main-menu .menu-page').forEach((section) => { section.hidden = section.id !== id; });
+    if (page === 'options') this._syncSettingsForm();
+    const focusTarget = document.querySelector(`#${id} button:not(:disabled)`);
+    focusTarget?.focus({ preventScroll: true });
+  }
+
+  _requestNewGame() {
+    if (this._hasSavedGame()) this._showMenuPage('newgame');
+    else this._startNewGame();
+  }
+
+  _startNewGame() {
+    this.saveData.session = null;
+    this.currentWaveIndex = 0;
+    this.pendingNextWaveIndex = null;
+    this.hp = this.maxHp;
+    this.symbolPower = 100;
+    this.zordGauge = 45;
+    this.playerPos.set(0, 0, 6);
+    this.playerYaw = Math.PI;
+    this.isMorphed = true;
+    this.isSuperSamurai = false;
+    this.isMegazord = false;
+    this.megazordTimer = 0;
+    this.dashTimer = 0;
+    this.comboStep = 0;
+    this.hitComboCount = 0;
+    this._clearRunEntities();
+    this.gameplayActive = false;
+    this.menuSceneActive = false;
+    this.sessionSaveTimer = 0;
+    this.pendingNewGame = true;
+    this.scene.fog.density = 0.015;
+    this.paused = true;
+    this.mainMenuElement.hidden = true;
+    this.menuRangerGroup.visible = false;
+    this.menuSky.visible = false;
+    this.menuLightGroup.visible = false;
+    this.container.inert = true;
+    document.getElementById('hud').inert = true;
+    document.getElementById('hud').classList.add('menu-hud-hidden');
+    this._rebuildPlayerModel();
+    this._resetGameplayCamera();
+    this._persistSave();
+
+    const intro = document.getElementById('opening-intro');
+    intro.hidden = false;
+    intro.setAttribute('aria-hidden', 'false');
+    intro.classList.remove('intro-finished');
+    intro.dataset.scene = '0';
+    this.introFinished = false;
+    this.introChapterIndex = -1;
+    this.introAudio.pause();
+    try { this.introAudio.currentTime = 0; } catch (e) { /* metadata may still be loading */ }
+    document.getElementById('intro-progress').style.width = '0%';
+    document.getElementById('intro-progress').parentElement.setAttribute('aria-valuenow', '0');
+    document.getElementById('intro-chapter').textContent = INTRO_CHAPTERS[0].title;
+    document.getElementById('intro-caption').textContent = INTRO_CHAPTERS[0].caption;
+    document.getElementById('intro-audio-status').textContent = 'Tap to hear the narrated opening.';
+    document.getElementById('btn-intro-play').innerHTML = '<span aria-hidden="true">▶</span> PLAY THE STORY';
+  }
+
+  _restoreSavedSession(session) {
+    const ranger = RANGERS.find((item) => item.id === session.rangerId);
+    const disk = POWER_DISKS.find((item) => item.id === session.diskId);
+    if (ranger) this.currentRanger = ranger;
+    if (disk) this.currentDisk = disk;
+    this.currentWaveIndex = Math.max(0, Number(session.currentWaveIndex) || 0);
+    this.pendingNextWaveIndex = null;
+    this.isMorphed = session.isMorphed !== false;
+    this.isSuperSamurai = Boolean(session.isSuperSamurai);
+    this.isMegazord = Boolean(session.isMegazord);
+    this.megazordTimer = safeNumber(session.megazordTimer, 0, 0, 22);
+    this.maxHp = this.currentRanger.stats.hp;
+    this.hp = safeNumber(session.hp, this.maxHp, 1, this.maxHp);
+    this.symbolPower = safeNumber(session.symbolPower, 100, 0, 100);
+    this.zordGauge = safeNumber(session.zordGauge, 45, 0, 100);
+    if (Array.isArray(session.playerPosition) && session.playerPosition.length === 3) this.playerPos.fromArray(session.playerPosition);
+    this.playerYaw = safeNumber(session.playerYaw, Math.PI, -Math.PI * 4, Math.PI * 4);
+    if (session.stageId && session.stageId !== this.stageId) this._loadStage(session.stageId);
+    this._rebuildPlayerModel();
+  }
+
+  _resumeSavedGame() {
+    if (!this._hasSavedGame()) return;
+    const session = this.saveData.session;
+    this.gameplayActive = false;
+    this.menuSceneActive = false;
+    this.pendingNewGame = false;
+    this.mainMenuElement.hidden = true;
+    this.menuRangerGroup.visible = false;
+    this.menuSky.visible = false;
+    this.menuLightGroup.visible = false;
+    this.container.inert = false;
+    document.getElementById('hud').inert = false;
+    document.getElementById('hud').classList.remove('menu-hud-hidden');
+    this._restoreSavedSession(session);
+    this.gameplayActive = true;
+    this.sessionSaveTimer = 0;
+    this.scene.fog.density = 0.015;
+    this.paused = false;
+    if (this.playerRig) this.playerRig.visible = true;
+    this._resetGameplayCamera();
+    this._spawnWave(this.currentWaveIndex);
+    this._restoreEnemyStates(session.enemyStates || []);
+    this._updateHUD();
+    this._persistSave();
+  }
+
+  _restoreEnemyStates(states) {
+    if (!Array.isArray(states)) return;
+    states.forEach((state, index) => {
+      const enemy = this.enemies[index];
+      if (!enemy || enemy.type !== state.type) return;
+      enemy.hp = safeNumber(state.hp, enemy.hp, 1, enemy.maxHp);
+      if (Array.isArray(state.position) && state.position.length === 3) {
+        enemy.pos.fromArray(state.position);
+        enemy.rig.position.copy(enemy.pos);
+      }
+      enemy.attackCooldown = safeNumber(state.attackCooldown, 0.8, 0, 10);
+      enemy.walkPhase = safeNumber(state.walkPhase, enemy.walkPhase, -10000, 10000);
+      if (state.isGiant && enemy.type === 'boss') {
+        enemy.isGiant = true;
+        enemy.maxHp = safeNumber(state.maxHp, Math.round(enemy.maxHp * 1.6), 1, 1000000);
+        enemy.hp = safeNumber(state.hp, enemy.maxHp, 1, enemy.maxHp);
+        enemy.rig.scale.setScalar(enemy.baseScale * 2.55);
+        this.zordGauge = Math.max(this.zordGauge, 100);
+      }
+    });
+  }
+
+  _resetGameplayCamera() {
+    this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.camera.fov = 55;
+    this.camera.updateProjectionMatrix();
+    this.camYaw = 0;
+    this.camPitch = 0.42;
+    this.camDist = 9.2;
+    this._updateCamera(0);
+  }
+
+  _clearRunEntities() {
+    for (const enemy of this.enemies || []) this.scene.remove(enemy.rig);
+    this.enemies = [];
+    this.activeBoss = null;
+    for (const projectile of this.projectiles || []) this.scene.remove(projectile.mesh);
+    this.projectiles = [];
+    for (const visual of this.vfxMeshes || []) this.scene.remove(visual.mesh);
+    this.vfxMeshes = [];
+    this.enemyHud?.forEach((element) => element.remove());
+    this.enemyHud?.clear();
+    if (this.fxOverlay) this.fxOverlay.replaceChildren();
+    if (this._pendingWaveTimeout) {
+      clearTimeout(this._pendingWaveTimeout);
+      this._pendingWaveTimeout = null;
+    }
+  }
+
+  async _confirmQuit() {
+    this._persistSave();
+    if (window.Capacitor?.isNativePlatform?.()) {
+      try { await App.exitApp(); return; } catch (error) { /* show platform fallback */ }
+    }
+    document.getElementById('menu-quit-status').textContent = MENU_COPY[this.settings.language].quitBrowserFallback;
+  }
+
+  _enterMainMenu({ initial = false } = {}) {
+    if (!initial && this.gameplayActive) this._persistSave();
+    this.gameplayActive = false;
+    this.menuSceneActive = true;
+    this.pendingNewGame = false;
+    this.paused = true;
+    this.container.inert = true;
+    document.getElementById('hud').inert = true;
+    document.getElementById('hud').classList.add('menu-hud-hidden');
+    document.getElementById('pause-menu').hidden = true;
+    document.getElementById('modal-armory').classList.add('hidden');
+    this.returnToMenuAfterModal = false;
+    this._clearRunEntities();
+    if (this.stageId !== 'dojo') this._loadStage('dojo');
+    this.scene.fog.density = 0.007;
+    this.menuRangerGroup.visible = true;
+    this.menuSky.visible = true;
+    this.menuLightGroup.visible = true;
+    if (this.playerRig) this.playerRig.visible = false;
+    this._layoutMainMenuScene();
+    document.getElementById('opening-intro').hidden = true;
+    document.getElementById('opening-intro').classList.remove('intro-finished');
+    this.mainMenuElement.hidden = false;
+    this._showMenuPage('home');
+    this._updateResumeButton();
+    this._updateMenuAudioButton();
+    this._persistSave();
   }
 
   _loadStage(stageId) {
@@ -269,6 +805,7 @@ class SamuraiSimulatorGame {
     this.playerRig.position.copy(this.playerPos);
     this.playerRig.rotation.y = this.playerYaw;
     this.scene.add(this.playerRig);
+    this.playerRig.visible = Boolean(this.gameplayActive);
     this._updateHUD();
   }
 
@@ -320,8 +857,8 @@ class SamuraiSimulatorGame {
         dy = (dy / dist) * maxRadius;
       }
       stick.style.transform = `translate(${dx}px, ${dy}px)`;
-      this.moveInput.x = dx / maxRadius;
-      this.moveInput.y = dy / maxRadius;
+      this.moveInput.x = (dx / maxRadius) * (this.settings?.controlSensitivity ?? 1);
+      this.moveInput.y = (dy / maxRadius) * (this.settings?.controlSensitivity ?? 1);
     };
 
     // 2. Camera Orbit Drag on 3D Canvas
@@ -339,8 +876,9 @@ class SamuraiSimulatorGame {
         const dx = e.clientX - lastCamPos.x;
         const dy = e.clientY - lastCamPos.y;
         lastCamPos = { x: e.clientX, y: e.clientY };
-        this.camYaw -= dx * 0.0075;
-        this.camPitch = Math.max(0.18, Math.min(1.05, this.camPitch + dy * 0.0055));
+        const sensitivity = this.settings?.cameraSensitivity ?? DEFAULT_SETTINGS.cameraSensitivity;
+        this.camYaw -= dx * sensitivity;
+        this.camPitch = Math.max(0.18, Math.min(1.05, this.camPitch + dy * sensitivity * 0.73));
       }
     });
 
@@ -427,6 +965,72 @@ class SamuraiSimulatorGame {
     });
     document.getElementById('btn-intro-skip').addEventListener('click', () => this._finishIntro());
 
+    // Main menu navigation and settings.
+    this.mainMenuElement = document.getElementById('main-menu');
+    document.getElementById('menu-play').addEventListener('click', () => this._requestNewGame());
+    document.getElementById('menu-resume').addEventListener('click', () => this._resumeSavedGame());
+    document.getElementById('menu-ranger-select').addEventListener('click', () => {
+      this.returnToMenuAfterModal = true;
+      this.mainMenuElement.hidden = true;
+      this.openArmoryModal();
+    });
+    document.getElementById('menu-options').addEventListener('click', () => this._showMenuPage('options'));
+    document.getElementById('menu-language').addEventListener('click', () => this._showMenuPage('language'));
+    document.getElementById('menu-quit').addEventListener('click', () => {
+      document.getElementById('menu-quit-status').textContent = '';
+      this._showMenuPage('quit');
+    });
+    document.getElementById('menu-back-options').addEventListener('click', () => this._showMenuPage('home'));
+    document.getElementById('menu-back-language').addEventListener('click', () => this._showMenuPage('home'));
+    document.getElementById('menu-cancel-newgame').addEventListener('click', () => this._showMenuPage('home'));
+    document.getElementById('menu-cancel-quit').addEventListener('click', () => this._showMenuPage('home'));
+    document.getElementById('menu-confirm-newgame').addEventListener('click', () => this._startNewGame());
+    document.getElementById('menu-confirm-quit').addEventListener('click', () => this._confirmQuit());
+    document.querySelectorAll('[data-quality]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.settings.quality = button.dataset.quality === 'low' ? 'low' : 'high';
+        this._applySettings(); this._syncSettingsForm(); this._persistSave();
+      });
+    });
+    document.getElementById('setting-volume').addEventListener('input', (event) => {
+      this.settings.volume = safeNumber(event.target.value, DEFAULT_SETTINGS.volume, 0, 1);
+      this._applySettings(); this._syncSettingsForm(); this._persistSave();
+    });
+    document.getElementById('setting-camera').addEventListener('input', (event) => {
+      this.settings.cameraSensitivity = safeNumber(event.target.value, DEFAULT_SETTINGS.cameraSensitivity, 0.004, 0.015);
+      this._syncSettingsForm(); this._persistSave();
+    });
+    document.getElementById('setting-controls').addEventListener('input', (event) => {
+      this.settings.controlSensitivity = safeNumber(event.target.value, DEFAULT_SETTINGS.controlSensitivity, 0.5, 1.5);
+      this._syncSettingsForm(); this._persistSave();
+    });
+    document.querySelectorAll('[data-language]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.settings.language = button.dataset.language === 'ja' ? 'ja' : 'en';
+        this._applyMenuLanguage(); this._persistSave();
+      });
+    });
+    document.getElementById('menu-audio-toggle').addEventListener('click', () => {
+      const muted = sound.toggleMute();
+      introAudio.muted = muted;
+      this._updateMenuAudioButton();
+    });
+    window.addEventListener('beforeunload', () => this._persistSave());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this._persistSave();
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.code === 'Escape' && this.menuSceneActive) {
+        const current = !this.mainMenuElement.hidden ? document.querySelector('#main-menu .menu-page:not([hidden])')?.id : null;
+        if (current && current !== 'menu-page-home') this._showMenuPage('home');
+      }
+    });
+    this._applyMenuLanguage();
+    this._applySettings();
+    this._syncSettingsForm();
+    this._updateMenuAudioButton();
+    this._updateResumeButton();
+
     // Kanji Drawer instance
     const kanjiCanvas = document.getElementById('kanji-canvas');
     this.kanjiDrawer = new KanjiDrawer(kanjiCanvas, (ranger, accuracy) => {
@@ -442,12 +1046,16 @@ class SamuraiSimulatorGame {
       this.moveInput.x = 0; this.moveInput.y = 0;
       this.keys = {};
       document.getElementById('joystick-stick').style.transform = '';
+      if (paused && this.gameplayActive) this._persistSave();
     };
     document.getElementById('btn-pause').addEventListener('click', () => setPaused(!this.paused));
     document.getElementById('btn-resume').addEventListener('click', () => setPaused(false));
+    document.getElementById('btn-main-menu').addEventListener('click', () => {
+      if (window.confirm('Return to the main menu? Your current game will be saved.')) this._enterMainMenu();
+    });
     // Closing the menu for an action keeps the original button handlers intact.
     menu.addEventListener('click', (e) => {
-      if (e.target.closest('button') && e.target.closest('button').id !== 'btn-audio-toggle') setPaused(false);
+      if (e.target.closest('button') && !['btn-audio-toggle', 'btn-main-menu'].includes(e.target.closest('button').id)) setPaused(false);
     });
     const elementToggle = document.getElementById('element-toggle');
     elementToggle.addEventListener('click', () => {
@@ -566,6 +1174,12 @@ class SamuraiSimulatorGame {
     });
     document.getElementById('btn-close-armory').addEventListener('click', () => {
       document.getElementById('modal-armory').classList.add('hidden');
+      if (this.returnToMenuAfterModal) {
+        this.returnToMenuAfterModal = false;
+        this.mainMenuElement.hidden = false;
+        this._showMenuPage('home');
+        this._updateResumeButton();
+      }
     });
     document.getElementById('btn-unlock-all-now').addEventListener('click', () => {
       this.sandboxMode = true;
@@ -1044,6 +1658,7 @@ class SamuraiSimulatorGame {
   // =========================================================
 
   _spawnWave(waveIdx) {
+    this.pendingNextWaveIndex = null;
     // Clear existing enemies
     this.enemies.forEach((e) => this.scene.remove(e.rig));
     this.enemies = [];
@@ -1105,6 +1720,7 @@ class SamuraiSimulatorGame {
       def.subtitle
     );
     this._updateHUD();
+    if (this.gameplayActive) this._persistSave();
   }
 
   _createEnemyInstance(type, cfg, bossData = null) {
@@ -1236,6 +1852,7 @@ class SamuraiSimulatorGame {
     // Check if wave cleared
     if (this.enemies.length === 0) {
       const def = WAVE_DEFINITIONS[this.currentWaveIndex % WAVE_DEFINITIONS.length];
+      this.pendingNextWaveIndex = this.currentWaveIndex + 1;
       this.saveData.honor += def.rewardHonor;
 
       // Auto-unlock next Ranger on wave clear!
@@ -1256,8 +1873,12 @@ class SamuraiSimulatorGame {
         'Next Sanzu Wave approaching...'
       );
 
-      setTimeout(() => {
-        this.currentWaveIndex++;
+      if (this._pendingWaveTimeout) clearTimeout(this._pendingWaveTimeout);
+      this._pendingWaveTimeout = setTimeout(() => {
+        this._pendingWaveTimeout = null;
+        if (!this.gameplayActive) return;
+        this.currentWaveIndex = this.pendingNextWaveIndex ?? (this.currentWaveIndex + 1);
+        this.pendingNextWaveIndex = null;
         this.hp = this.maxHp;
         this._spawnWave(this.currentWaveIndex);
       }, 2600);
@@ -1507,10 +2128,21 @@ class SamuraiSimulatorGame {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    if (this.paused) {
+    if (this.menuSceneActive) {
+      this._updateMainMenuScene(dt, now * 0.001);
       this.renderer.render(this.scene, this.camera);
       requestAnimationFrame(this._animate);
       return;
+    }
+    if (this.paused || !this.gameplayActive) {
+      this.renderer.render(this.scene, this.camera);
+      requestAnimationFrame(this._animate);
+      return;
+    }
+    this.sessionSaveTimer += dt;
+    if (this.sessionSaveTimer >= 5) {
+      this.sessionSaveTimer = 0;
+      this._persistSave();
     }
     this._updatePlayer(dt, now * 0.001);
     this._updateEnemies(dt);
@@ -1557,16 +2189,28 @@ class SamuraiSimulatorGame {
     this.introFinished = true;
     this.introAudio.pause();
     document.getElementById('hud').inert = false;
+    document.getElementById('hud').classList.remove('menu-hud-hidden');
     this.container.inert = false;
+    this.menuSceneActive = false;
+    this.menuRangerGroup.visible = false;
+    this.menuSky.visible = false;
+    this.menuLightGroup.visible = false;
+    this.gameplayActive = true;
+    this.scene.fog.density = 0.015;
     this.paused = false;
+    this.pendingNewGame = false;
+    if (this.playerRig) this.playerRig.visible = true;
     this.moveInput.x = 0;
     this.moveInput.y = 0;
     this.keys = {};
     this.lastTime = performance.now();
+    this._resetGameplayCamera();
     const intro = document.getElementById('opening-intro');
     intro.setAttribute('aria-hidden', 'true');
     intro.classList.add('intro-finished');
     window.setTimeout(() => { intro.hidden = true; }, 750);
+    this._spawnWave(this.currentWaveIndex);
+    this._persistSave();
     sound.init();
     sound.startBgm();
     window.setTimeout(() => document.getElementById('btn-pause')?.focus({ preventScroll: true }), 760);
