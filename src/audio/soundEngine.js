@@ -1,6 +1,8 @@
 class SoundEngine {
   constructor() {
     this.ctx = null;
+    this.masterGain = null;
+    this.volume = 0.8;
     this.muted = false;
     this.bgmPlaying = false;
     this.bgmTimer = null;
@@ -10,12 +12,23 @@ class SoundEngine {
   init() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
-      }
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && !this.masterGain) {
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.volume;
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
+    }
+  }
+
+  setVolume(value) {
+    const next = Math.max(0, Math.min(1, Number(value) || 0));
+    this.volume = next;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(next, this.ctx.currentTime, 0.04);
     }
   }
 
@@ -72,7 +85,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain || this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.19);
   }
@@ -93,7 +106,7 @@ class SoundEngine {
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain || this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.16);
   }
@@ -127,7 +140,7 @@ class SoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain || this.ctx.destination);
     noise.start(now);
 
     // Metallic katana ring
@@ -139,7 +152,7 @@ class SoundEngine {
     ringGain.gain.setValueAtTime(0.12, now);
     ringGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
     ring.connect(ringGain);
-    ringGain.connect(this.ctx.destination);
+    ringGain.connect(this.masterGain || this.ctx.destination);
     ring.start(now);
     ring.stop(now + 0.16);
   }
@@ -157,7 +170,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(isCrit ? 0.25 : 0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain || this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.14);
   }
@@ -177,7 +190,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.14, t);
       gain.gain.exponentialRampToValueAtTime(0.005, t + 0.04);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain || this.ctx.destination);
       osc.start(t);
       osc.stop(t + 0.042);
     }
@@ -209,7 +222,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain || this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.5);
   }
@@ -229,7 +242,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(0.22, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.masterGain || this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.17);
   }
@@ -256,7 +269,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.18, now + n.t);
       gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.d);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain || this.ctx.destination);
       osc.start(now + n.t);
       osc.stop(now + n.t + n.d + 0.02);
     });
@@ -278,7 +291,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.24, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.masterGain || this.ctx.destination);
       osc.start(t);
       osc.stop(t + 0.37);
     });
