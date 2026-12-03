@@ -597,6 +597,8 @@ class SamuraiSimulatorGame {
   }
 
   _startNewGame() {
+    // Keep the theme out of the narrated prologue; it resumes when gameplay begins.
+    sound.stopBgm();
     this.saveData.session = null;
     this.currentWaveIndex = 0;
     this.pendingNextWaveIndex = null;
@@ -692,6 +694,8 @@ class SamuraiSimulatorGame {
     this._restoreEnemyStates(session.enemyStates || []);
     this._updateHUD();
     this._persistSave();
+    sound.init();
+    sound.startBgm();
   }
 
   _restoreEnemyStates(states) {
