@@ -6,7 +6,7 @@ A full-screen 3D mobile web game and Progressive Web App (PWA) built with Three.
 - **All 6 Samurai Rangers**: Red (火 Fire), Blue (水 Water), Pink (天 Sky), Green (木 Forest), Yellow (土 Earth), and Gold (光 Light).
 - **Interactive Samuraizer Kanji Morpher**: Draw elemental Kanji symbols directly on your phone screen to Morph, switch Rangers, or trigger Super Samurai Mode.
 - **3D Combat & Power Disks**: Virtual thumbstick + 4-hit Spin Sword combos, elemental Disk Spin attacks, and collectible Power Disks (Beetle, Swordfish, Tiger, Black Box).
-- **Three 3D Stages**: The playable Shiba House Dojo features the uploaded Stylized Dojo model with solid walls, climbable stairs, and an accessible interior, alongside expanded Panorama City Plaza and a connected Sakura Trail world linking both districts. The Dojo corners and Sakura Trail use the supplied three-variant cherry blossom tree model, with solid trunk collision.
+- **Three 3D Stages**: The playable Shiba House Dojo features the uploaded Stylized Dojo model with solid walls, climbable stairs, and an accessible interior, alongside expanded Panorama City Plaza and a connected Sakura Trail world linking both districts. The Dojo corners and Sakura Trail use the supplied three-variant cherry blossom tree model, with solid trunk collision. The standard Red Ranger gameplay model now uses the uploaded skinned GLB with Idle, Walk, Run, and Attack clips wired to gameplay; its Jump clip is included for a future jump control. Other Rangers, civilian Red, Super Red, and the menu formation keep their existing models.
 - **Giant Nighlok Bosses & Samurai Megazord**: Defeat Octoroo, Dayu, Deker, and Master Xandred, then combine the Folding Zords into the 3D Samurai Megazord when bosses grow giant!
 
 ## Run Locally
