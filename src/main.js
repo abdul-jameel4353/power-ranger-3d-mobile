@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { App } from '@capacitor/app';
 import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
 import { sound } from './audio/soundEngine.js';
@@ -179,6 +180,10 @@ class SamuraiSimulatorGame {
     this.projectiles = [];
     this.vfxMeshes = [];
     this.ambientParticles = [];
+
+    this.dojoModelTemplate = null;
+    this.dojoModelScale = 1;
+    this.dojoModelPromise = this._loadDojoModelAsset();
 
     this._initThree();
     this._loadStage(this.stageId);
@@ -685,6 +690,7 @@ class SamuraiSimulatorGame {
     document.getElementById('hud').classList.remove('menu-hud-hidden');
     this._restoreSavedSession(session);
     this.gameplayActive = true;
+    this._mountPlayableDojoModel();
     this.sessionSaveTimer = 0;
     this._setGameplayFog();
     this.paused = false;
@@ -768,7 +774,9 @@ class SamuraiSimulatorGame {
     document.getElementById('modal-armory').classList.add('hidden');
     this.returnToMenuAfterModal = false;
     this._clearRunEntities();
-    if (this.stageId !== 'dojo') this._loadStage('dojo');
+    const dojoAnchor = this.stageGroup?.getObjectByName('dojo_building_anchor');
+    const hasPlayableDojoModel = Boolean(dojoAnchor?.userData.playableDojoReplacement);
+    if (this.stageId !== 'dojo' || hasPlayableDojoModel) this._loadStage('dojo');
     this.scene.fog.density = 0.007;
     this.menuRangerGroup.visible = true;
     this.menuSky.visible = true;
@@ -797,6 +805,7 @@ class SamuraiSimulatorGame {
     }
     this.stageGroup = buildStage(this.stageId);
     this.scene.add(this.stageGroup);
+    if (this.gameplayActive) this._mountPlayableDojoModel();
     this.scene.background.setHex(stageInfo.background);
     this.scene.fog.color.setHex(stageInfo.background);
     this._setGameplayFog();
@@ -848,6 +857,65 @@ class SamuraiSimulatorGame {
     const stageLabel = document.getElementById('stage-btn-label');
     if (stageLabel) stageLabel.textContent = stageInfo.label;
     this._persistSave();
+  }
+
+  _loadDojoModelAsset() {
+    return new GLTFLoader().loadAsync('/stylized-dojo.glb')
+      .then(({ scene }) => {
+        this.dojoModelTemplate = scene;
+        const bounds = new THREE.Box3().setFromObject(scene);
+        const size = bounds.getSize(new THREE.Vector3());
+        if (!Number.isFinite(size.y) || size.y <= 0) throw new Error('The uploaded dojo model has invalid bounds.');
+        this.dojoModelScale = 13.5 / size.y;
+        if (this.gameplayActive) this._mountPlayableDojoModel();
+        return scene;
+      })
+      .catch((error) => {
+        console.warn('[Samurai 3D] Could not load the uploaded dojo model; keeping the built-in fallback.', error);
+        return null;
+      });
+  }
+
+  _createPlayableDojoModel() {
+    const model = this.dojoModelTemplate.clone(true);
+    model.name = 'stylized_dojo_model';
+    model.scale.setScalar(this.dojoModelScale);
+    // The model's entrance faces local -X; rotate it toward the south side of the courtyard (+Z).
+    model.rotation.y = Math.PI / 2;
+    model.position.set(0, 0, 0);
+    model.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const center = bounds.getCenter(new THREE.Vector3());
+    model.position.set(-center.x, -bounds.min.y, -center.z);
+
+    // Give the stage its own disposable geometry/materials while retaining the tiny source template.
+    model.traverse((object) => {
+      if (!object.isMesh) return;
+      object.geometry = object.geometry.clone();
+      object.material = Array.isArray(object.material)
+        ? object.material.map((material) => material.clone())
+        : object.material.clone();
+      object.castShadow = true;
+      object.receiveShadow = true;
+    });
+    return model;
+  }
+
+  _mountPlayableDojoModel() {
+    if (!this.gameplayActive || !this.stageGroup || !this.dojoModelTemplate) return;
+    const anchors = [];
+    this.stageGroup.traverse((object) => {
+      if (object.name === 'dojo_building_anchor') anchors.push(object);
+    });
+    for (const anchor of anchors) {
+      if (anchor.userData.playableDojoReplacement) continue;
+      for (const child of [...anchor.children]) {
+        anchor.remove(child);
+        disposeStageGroup(child);
+      }
+      anchor.add(this._createPlayableDojoModel());
+      anchor.userData.playableDojoReplacement = true;
+    }
   }
 
   _rebuildPlayerModel() {
@@ -2277,6 +2345,7 @@ class SamuraiSimulatorGame {
     this.menuSky.visible = false;
     this.menuLightGroup.visible = false;
     this.gameplayActive = true;
+    this._mountPlayableDojoModel();
     this._setGameplayFog();
     this.paused = false;
     this.pendingNewGame = false;
