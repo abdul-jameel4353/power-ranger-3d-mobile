@@ -122,8 +122,10 @@ function buildSingleStage(stageId = 'dojo') {
     const shojiMat = new THREE.MeshBasicMaterial({ color: 0xfff3d1 });
     const goldMat = new THREE.MeshStandardMaterial({ color: 0xffcf33, metalness: 0.8, roughness: 0.2 });
 
-    // Main Shiba House Dojo Building at North (Z = -22)
+    // Building anchor: gameplay replaces this fallback with the uploaded Stylized Dojo GLB.
+    // The main-menu backdrop keeps this lightweight procedural version.
     const dojoHall = new THREE.Group();
+    dojoHall.name = 'dojo_building_anchor';
     dojoHall.position.set(0, 0, -22);
     const hallBody = new THREE.Mesh(new THREE.BoxGeometry(20, 6.5, 6), woodMat);
     hallBody.position.y = 3.25;
