@@ -1,4 +1,4 @@
-const CACHE_NAME = 'samurai-3d-sim-v7';
+const CACHE_NAME = 'samurai-3d-sim-v8';
 const ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   '/samurai-theme.flac',
   '/stylized-dojo.glb',
   '/cherry-blossom-trees.glb',
+  '/red-ranger-rigged.glb',
   '/THIRD-PARTY-NOTICES.txt'
 ];
 
