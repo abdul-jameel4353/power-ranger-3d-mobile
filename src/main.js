@@ -5,7 +5,7 @@ import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data
 import { sound } from './audio/soundEngine.js';
 import { createRangerRig, createMegazordRig, createEnemyRig } from './world/models3d.js';
 import { buildStage, STAGE_BOUNDS } from './world/stages3d.js';
-import { getDojoWalkHeight, moveOnDojo } from './world/dojoTraversal.js';
+import { getDojoWalkHeight, moveOnStage } from './world/dojoTraversal.js';
 import { KanjiDrawer } from './ui/kanjiDrawer.js';
 
 // Register Service Worker for PWA installability
@@ -42,6 +42,7 @@ function disposeStageGroup(root) {
   const materials = new Set();
   const textures = new Set();
   root.traverse((object) => {
+    if (object.userData.preserveSharedAssetResources) return;
     if (object.geometry && !geometries.has(object.geometry)) {
       geometries.add(object.geometry);
       object.geometry.dispose();
@@ -186,6 +187,9 @@ class SamuraiSimulatorGame {
     this.dojoModelScale = 1;
     this.dojoCollisionActive = false;
     this.dojoModelPromise = this._loadDojoModelAsset();
+    this.sakuraTreeTemplate = null;
+    this.sakuraTreePromise = null;
+    this.sakuraTreeColliders = [];
 
     this._initThree();
     this._loadStage(this.stageId);
@@ -626,6 +630,7 @@ class SamuraiSimulatorGame {
     this.menuSceneActive = false;
     this.sessionSaveTimer = 0;
     this.pendingNewGame = true;
+    if (this.stageId === 'dojo' || this.stageId === 'world') this._ensureSakuraTreeAsset();
     this._setGameplayFog();
     this.paused = true;
     this.mainMenuElement.hidden = true;
@@ -693,6 +698,7 @@ class SamuraiSimulatorGame {
     this._restoreSavedSession(session);
     this.gameplayActive = true;
     this._mountPlayableDojoModel();
+    this._mountPlayableSakuraTrees();
     this.sessionSaveTimer = 0;
     this._setGameplayFog();
     this.paused = false;
@@ -800,6 +806,7 @@ class SamuraiSimulatorGame {
 
   _loadStage(stageId) {
     this.dojoCollisionActive = false;
+    this.sakuraTreeColliders = [];
     this.playerPos.y = 0;
     this.stageId = STAGE_INFO[stageId] ? stageId : 'dojo';
     const stageInfo = STAGE_INFO[this.stageId];
@@ -809,7 +816,11 @@ class SamuraiSimulatorGame {
     }
     this.stageGroup = buildStage(this.stageId);
     this.scene.add(this.stageGroup);
-    if (this.gameplayActive) this._mountPlayableDojoModel();
+    this._refreshSakuraTreeColliders();
+    if (this.gameplayActive) {
+      this._mountPlayableDojoModel();
+      this._mountPlayableSakuraTrees();
+    }
     this.scene.background.setHex(stageInfo.background);
     this.scene.fog.color.setHex(stageInfo.background);
     this._setGameplayFog();
@@ -933,12 +944,121 @@ class SamuraiSimulatorGame {
     }
   }
 
+  _ensureSakuraTreeAsset() {
+    if (this.sakuraTreeTemplate) return Promise.resolve(this.sakuraTreeTemplate);
+    if (this.sakuraTreePromise) return this.sakuraTreePromise;
+    this.sakuraTreePromise = new GLTFLoader().loadAsync('/cherry-blossom-trees.glb')
+      .then(({ scene }) => {
+        const variantRoot = scene.getObjectByName('GLTF_SceneRootNode');
+        if (!variantRoot || variantRoot.children.length < 6) {
+          throw new Error('The uploaded tree asset does not contain all three expected tree variants.');
+        }
+        this.sakuraTreeTemplate = scene;
+        if (this.gameplayActive) this._mountPlayableSakuraTrees();
+        return scene;
+      })
+      .catch((error) => {
+        console.warn('[Samurai 3D] Could not load the cherry blossom tree model; keeping the built-in trees.', error);
+        return null;
+      });
+    return this.sakuraTreePromise;
+  }
+
+  _createPlayableSakuraTree(variantIndex, yaw = 0) {
+    const variant = Math.max(0, Math.min(2, Math.floor(variantIndex)));
+    const tree = this.sakuraTreeTemplate.clone(true);
+    const variantRoot = tree.getObjectByName('GLTF_SceneRootNode');
+    if (!variantRoot || variantRoot.children.length < (variant + 1) * 2) {
+      throw new Error(`Cherry blossom variant ${variant} is missing from the GLB.`);
+    }
+    const keep = new Set(variantRoot.children.slice(variant * 2, variant * 2 + 2));
+    for (const child of [...variantRoot.children]) {
+      if (!keep.has(child)) variantRoot.remove(child);
+    }
+
+    const sourceBounds = new THREE.Box3().setFromObject(tree);
+    const sourceSize = sourceBounds.getSize(new THREE.Vector3());
+    if (!Number.isFinite(sourceSize.y) || sourceSize.y <= 0) throw new Error('Cherry blossom tree has invalid bounds.');
+    const targetHeights = [8.1, 12.2, 8.1];
+    const model = new THREE.Group();
+    model.name = `sakura_tree_variant_${variant}`;
+    model.add(tree);
+    model.scale.setScalar(targetHeights[variant] / sourceSize.y);
+    model.rotation.y = yaw;
+    model.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const center = bounds.getCenter(new THREE.Vector3());
+    model.position.set(-center.x, -bounds.min.y, -center.z);
+
+    // Tree copies share the template's textures and geometry so repeated placements stay mobile-friendly.
+    model.traverse((object) => {
+      if (!object.isMesh) return;
+      object.userData.preserveSharedAssetResources = true;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      object.castShadow = !materials.some((material) => material?.transparent);
+      object.receiveShadow = true;
+    });
+    return model;
+  }
+
+  _refreshSakuraTreeColliders() {
+    this.sakuraTreeColliders = [];
+    if (!this.stageGroup) return;
+    this.stageGroup.updateMatrixWorld(true);
+    this.stageGroup.traverse((object) => {
+      if (!object.userData.sakuraTreeAnchor) return;
+      const position = object.getWorldPosition(new THREE.Vector3());
+      this.sakuraTreeColliders.push({
+        x: position.x,
+        z: position.z,
+        radius: Number(object.userData.trunkRadius) || 0.46,
+        height: Number(object.userData.trunkHeight) || 5.5
+      });
+    });
+  }
+
+  _mountPlayableSakuraTrees() {
+    if (!this.gameplayActive || !this.stageGroup) return;
+    const anchors = [];
+    this.stageGroup.traverse((object) => {
+      if (object.userData.sakuraTreeAnchor) anchors.push(object);
+    });
+    if (!anchors.length) {
+      this.sakuraTreeColliders = [];
+      return;
+    }
+    if (!this.sakuraTreeTemplate) {
+      this._refreshSakuraTreeColliders();
+      this._ensureSakuraTreeAsset();
+      return;
+    }
+
+    for (const anchor of anchors) {
+      if (anchor.userData.playableSakuraReplacement) continue;
+      const variant = Number(anchor.userData.sakuraVariant) || 0;
+      const yaw = Number(anchor.userData.sakuraYaw) || 0;
+      const model = this._createPlayableSakuraTree(variant, yaw);
+      const fallback = anchor.getObjectByName('sakura_tree_fallback');
+      if (fallback) fallback.visible = false;
+      anchor.add(model);
+      anchor.userData.playableSakuraReplacement = true;
+      anchor.userData.trunkRadius = variant === 1 ? 0.62 : 0.46;
+      anchor.userData.trunkHeight = variant === 1 ? 7.2 : 5.5;
+    }
+    this._refreshSakuraTreeColliders();
+  }
+
   _movePlayerBy(dx, dz) {
-    if (this.dojoCollisionActive) {
-      const next = moveOnDojo(this.playerPos.x, this.playerPos.z, dx, dz);
+    if (this.dojoCollisionActive || this.sakuraTreeColliders.length) {
+      const next = moveOnStage(this.playerPos.x, this.playerPos.z, dx, dz, {
+        dojoActive: this.dojoCollisionActive,
+        treeColliders: this.sakuraTreeColliders
+      });
       this.playerPos.set(next.x, next.y, next.z);
       this._clampArenaPosition(this.playerPos);
-      this.playerPos.y = getDojoWalkHeight(this.playerPos.x, this.playerPos.z);
+      this.playerPos.y = this.dojoCollisionActive
+        ? getDojoWalkHeight(this.playerPos.x, this.playerPos.z)
+        : 0;
       return;
     }
     this.playerPos.x += dx;
@@ -2374,6 +2494,7 @@ class SamuraiSimulatorGame {
     this.menuLightGroup.visible = false;
     this.gameplayActive = true;
     this._mountPlayableDojoModel();
+    this._mountPlayableSakuraTrees();
     this._setGameplayFog();
     this.paused = false;
     this.pendingNewGame = false;
