@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { App } from '@capacitor/app';
 import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
 import { sound } from './audio/soundEngine.js';
@@ -16,6 +17,9 @@ if ('serviceWorker' in navigator) {
 }
 
 const SAVE_KEY = 'pr_samurai_3d_save_v1';
+const RIGGED_RED_RANGER_URL = '/red-ranger-rigged.glb';
+const RIGGED_RED_RANGER_HEIGHT = 2.35;
+const RIGGED_RED_RANGER_FACING_OFFSET = 0;
 const DEFAULT_SETTINGS = {
   quality: 'high', volume: 0.8, cameraSensitivity: 0.0075,
   controlSensitivity: 1, language: 'en'
@@ -190,8 +194,16 @@ class SamuraiSimulatorGame {
     this.sakuraTreeTemplate = null;
     this.sakuraTreePromise = null;
     this.sakuraTreeColliders = [];
+    this.redRangerTemplate = null;
+    this.redRangerAnimations = [];
+    this.redRangerPromise = null;
+    this.playerAnimationMixer = null;
+    this.playerAnimationActions = Object.create(null);
+    this.playerAnimationName = null;
+    this.riggedAttackTimer = 0;
 
     this._initThree();
+    this.redRangerPromise = this._loadRiggedRedRanger();
     this._loadStage(this.stageId);
     this._rebuildPlayerModel();
     this._initControls();
@@ -1066,20 +1078,142 @@ class SamuraiSimulatorGame {
     this._clampArenaPosition(this.playerPos);
   }
 
-  _rebuildPlayerModel() {
-    if (this.playerRig) {
-      this.scene.remove(this.playerRig);
+  _loadRiggedRedRanger() {
+    return new GLTFLoader().loadAsync(RIGGED_RED_RANGER_URL)
+      .then(({ scene, animations }) => {
+        let hasSkinnedMesh = false;
+        scene.traverse((object) => { if (object.isSkinnedMesh) hasSkinnedMesh = true; });
+        if (!hasSkinnedMesh || !animations.some((clip) => clip.name === 'Idle')) {
+          throw new Error('The Red Ranger GLB needs a skinned mesh and an Idle animation.');
+        }
+        this.redRangerTemplate = scene;
+        this.redRangerAnimations = animations;
+        if (this.currentRanger?.id === 'red') this._rebuildPlayerModel();
+        return scene;
+      })
+      .catch((error) => {
+        console.warn('[Samurai 3D] Could not load the rigged Red Ranger; using the built-in Red Ranger model.', error);
+        return null;
+      });
+  }
+
+  _createRiggedRedRanger() {
+    const model = cloneSkeleton(this.redRangerTemplate);
+    model.name = 'rigged_red_ranger';
+    const sourceBounds = new THREE.Box3().setFromObject(model);
+    const sourceSize = sourceBounds.getSize(new THREE.Vector3());
+    if (!Number.isFinite(sourceSize.y) || sourceSize.y <= 0) {
+      throw new Error('The rigged Red Ranger has invalid bounds.');
     }
+    const scale = RIGGED_RED_RANGER_HEIGHT / sourceSize.y;
+    const center = sourceBounds.getCenter(new THREE.Vector3());
+    model.scale.setScalar(scale);
+    model.position.set(-center.x * scale, -sourceBounds.min.y * scale, -center.z * scale);
+    model.userData.rangerId = 'red';
+    model.userData.riggedRanger = true;
+    model.userData.baseScale = scale;
+    model.userData.facingYawOffset = RIGGED_RED_RANGER_FACING_OFFSET;
+    model.traverse((object) => {
+      if (!object.isMesh) return;
+      object.castShadow = true;
+      object.receiveShadow = true;
+    });
+
+    this.playerAnimationMixer = new THREE.AnimationMixer(model);
+    this.playerAnimationActions = Object.create(null);
+    for (const clip of this.redRangerAnimations) {
+      const action = this.playerAnimationMixer.clipAction(clip);
+      const repeats = ['Idle', 'Walk', 'Run'].includes(clip.name);
+      action.setLoop(repeats ? THREE.LoopRepeat : THREE.LoopOnce, repeats ? Infinity : 1);
+      action.clampWhenFinished = !repeats;
+      this.playerAnimationActions[clip.name] = action;
+    }
+    this.playerAnimationName = null;
+    this.riggedAttackTimer = 0;
+    this._setPlayerAnimation('Idle', true);
+    return model;
+  }
+
+  _setPlayerAnimation(name, restart = false) {
+    const next = this.playerAnimationActions?.[name];
+    if (!next) return false;
+    if (this.playerAnimationName === name && !restart) return true;
+
+    const current = this.playerAnimationActions[this.playerAnimationName];
+    next.reset();
+    next.enabled = true;
+    next.setEffectiveTimeScale(1);
+    next.setEffectiveWeight(1);
+    next.play();
+    if (current && current !== next) current.crossFadeTo(next, 0.16, false);
+    this.playerAnimationName = name;
+    return true;
+  }
+
+  _triggerRiggedRedAttack() {
+    if (!this.playerRig?.userData.riggedRanger) return false;
+    const attack = this.playerAnimationActions.Attack;
+    if (!attack) return false;
+    this.riggedAttackTimer = attack.getClip().duration;
+    this._setPlayerAnimation('Attack', true);
+    return true;
+  }
+
+  _applyPlayerRigYaw() {
+    if (!this.playerRig) return;
+    this.playerRig.rotation.y = this.playerYaw + (this.playerRig.userData.facingYawOffset || 0);
+  }
+
+  _updateRiggedRedAnimation(dt, inputMag) {
+    if (!this.playerAnimationMixer) return;
+    if (this.riggedAttackTimer > 0) this.riggedAttackTimer = Math.max(0, this.riggedAttackTimer - dt);
+    const animation = this.riggedAttackTimer > 0
+      ? 'Attack'
+      : this.dashTimer > 0
+        ? 'Run'
+        : inputMag > 0.1
+          ? (inputMag >= 0.72 ? 'Run' : 'Walk')
+          : 'Idle';
+    this._setPlayerAnimation(animation);
+    this.playerAnimationMixer.update(dt);
+  }
+
+  _rebuildPlayerModel() {
+    if (this.playerAnimationMixer && this.playerRig) {
+      this.playerAnimationMixer.stopAllAction();
+      this.playerAnimationMixer.uncacheRoot(this.playerRig);
+    }
+    this.playerAnimationMixer = null;
+    this.playerAnimationActions = Object.create(null);
+    this.playerAnimationName = null;
+    this.riggedAttackTimer = 0;
+
+    if (this.playerRig) this.scene.remove(this.playerRig);
     if (this.isMegazord) {
       this.playerRig = createMegazordRig();
+    } else if (
+      this.currentRanger.id === 'red' &&
+      this.isMorphed &&
+      !this.isSuperSamurai &&
+      this.redRangerTemplate
+    ) {
+      try {
+        this.playerRig = this._createRiggedRedRanger();
+      } catch (error) {
+        console.warn('[Samurai 3D] Could not instantiate the rigged Red Ranger; using the built-in model.', error);
+        this.playerRig = createRangerRig(this.currentRanger, { isMorphed: this.isMorphed, isSuper: this.isSuperSamurai });
+      }
     } else {
       this.playerRig = createRangerRig(this.currentRanger, {
         isMorphed: this.isMorphed,
         isSuper: this.isSuperSamurai
       });
     }
+    if (!this.playerRig.userData.baseScale) this.playerRig.userData.baseScale = 1;
     this.playerRig.position.copy(this.playerPos);
-    this.playerRig.rotation.y = this.playerYaw;
+    this._applyPlayerRigYaw();
+    const scaleMultiplier = this.isMegazord ? 1 : this.customScaleMult;
+    this.playerRig.scale.setScalar(this.playerRig.userData.baseScale * scaleMultiplier);
     this.scene.add(this.playerRig);
     this.playerRig.visible = Boolean(this.gameplayActive);
     this._updateHUD();
@@ -1528,7 +1662,7 @@ class SamuraiSimulatorGame {
       this.customScaleMult = parseFloat(e.target.value) || 1.0;
       document.getElementById('val-scale-mult').textContent = `${this.customScaleMult.toFixed(2)}x`;
       if (this.playerRig && !this.isMegazord) {
-        this.playerRig.scale.setScalar(this.customScaleMult);
+        this.playerRig.scale.setScalar((this.playerRig.userData.baseScale || 1) * this.customScaleMult);
       }
     });
   }
@@ -1747,7 +1881,7 @@ class SamuraiSimulatorGame {
   performAttack() {
     this.comboStep = (this.comboStep % 4) + 1;
     this.comboResetTimer = 1.1;
-    this.attackAnimTimer = 0.28;
+    this.attackAnimTimer = this._triggerRiggedRedAttack() ? 0 : 0.28;
     this.diskSpinVelocity = Math.max(this.diskSpinVelocity, 12);
 
     sound.playSwordSlash(this.comboStep);
@@ -1758,7 +1892,7 @@ class SamuraiSimulatorGame {
       const dx = nearest.pos.x - this.playerPos.x;
       const dz = nearest.pos.z - this.playerPos.z;
       this.playerYaw = Math.atan2(dx, dz);
-      this.playerRig.rotation.y = this.playerYaw;
+      this._applyPlayerRigYaw();
     }
 
     // Small forward lunge on slash
@@ -1813,7 +1947,7 @@ class SamuraiSimulatorGame {
     }
 
     this.diskSpinVelocity = 34; // High-speed spin on the Spin Sword's Power Disk!
-    this.attackAnimTimer = 0.45;
+    this.attackAnimTimer = this._triggerRiggedRedAttack() ? 0 : 0.45;
     sound.playElementalSpecial(this.currentRanger.element);
 
     // Auto-face nearest enemy
@@ -1823,7 +1957,7 @@ class SamuraiSimulatorGame {
         nearest.pos.x - this.playerPos.x,
         nearest.pos.z - this.playerPos.z
       );
-      this.playerRig.rotation.y = this.playerYaw;
+      this._applyPlayerRigYaw();
     }
 
     const forward = new THREE.Vector3(
@@ -2630,7 +2764,7 @@ class SamuraiSimulatorGame {
     }
 
     this.playerRig.position.copy(this.playerPos);
-    this.playerRig.rotation.y = this.playerYaw;
+    this._applyPlayerRigYaw();
 
     // Procedural Limb & Sword Animations
     if (parts) {
@@ -2677,6 +2811,8 @@ class SamuraiSimulatorGame {
         }
       }
     }
+
+    this._updateRiggedRedAnimation(dt, inputMag);
   }
 
   _updateEnemies(dt) {
