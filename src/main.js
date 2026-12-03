@@ -3,7 +3,7 @@ import { App } from '@capacitor/app';
 import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
 import { sound } from './audio/soundEngine.js';
 import { createRangerRig, createMegazordRig, createEnemyRig } from './world/models3d.js';
-import { buildStage } from './world/stages3d.js';
+import { buildStage, STAGE_BOUNDS } from './world/stages3d.js';
 import { KanjiDrawer } from './ui/kanjiDrawer.js';
 
 // Register Service Worker for PWA installability
@@ -18,6 +18,46 @@ const DEFAULT_SETTINGS = {
   quality: 'high', volume: 0.8, cameraSensitivity: 0.0075,
   controlSensitivity: 1, language: 'en'
 };
+
+const STAGE_SEQUENCE = ['dojo', 'city', 'world'];
+const STAGE_INFO = {
+  dojo: {
+    label: '🏯 Shiba Dojo', kanji: '侍', title: 'SHIBA HOUSE DOJO',
+    subtitle: 'Expanded Samurai Training Grounds', background: 0x16121e, particleColor: 0xff9ec6
+  },
+  city: {
+    label: '🌆 Panorama City', kanji: '川', title: 'PANORAMA CITY PLAZA',
+    subtitle: 'Sanzu River Invasion Zone', background: 0x0f1020, particleColor: 0xd500f9
+  },
+  world: {
+    label: '🌸 Sakura Trail', kanji: '道', title: 'SAKURA TRAIL — CONNECTED WORLD',
+    subtitle: 'Walk from Shiba Dojo to Panorama City', background: 0x16121e, particleColor: 0xffa8cf
+  }
+};
+
+function disposeStageGroup(root) {
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  root.traverse((object) => {
+    if (object.geometry && !geometries.has(object.geometry)) {
+      geometries.add(object.geometry);
+      object.geometry.dispose();
+    }
+    const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of objectMaterials) {
+      if (!material || materials.has(material)) continue;
+      materials.add(material);
+      for (const value of Object.values(material)) {
+        if (value?.isTexture && !textures.has(value)) {
+          textures.add(value);
+          value.dispose();
+        }
+      }
+      material.dispose();
+    }
+  });
+}
 
 const MENU_COPY = {
   en: {
@@ -287,17 +327,19 @@ class SamuraiSimulatorGame {
 
     const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.45);
     dirLight.position.set(14, 26, 16);
+    this.directionalLight = dirLight;
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 1024;
     dirLight.shadow.mapSize.height = 1024;
     dirLight.shadow.camera.near = 1;
     dirLight.shadow.camera.far = 65;
-    const d = 24;
+    const d = 36;
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
-    this.scene.add(dirLight);
+    dirLight.shadow.camera.updateProjectionMatrix();
+    this.scene.add(dirLight, dirLight.target);
 
     window.addEventListener('resize', () => {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -575,7 +617,7 @@ class SamuraiSimulatorGame {
     this.menuSceneActive = false;
     this.sessionSaveTimer = 0;
     this.pendingNewGame = true;
-    this.scene.fog.density = 0.015;
+    this._setGameplayFog();
     this.paused = true;
     this.mainMenuElement.hidden = true;
     this.menuRangerGroup.visible = false;
@@ -642,7 +684,7 @@ class SamuraiSimulatorGame {
     this._restoreSavedSession(session);
     this.gameplayActive = true;
     this.sessionSaveTimer = 0;
-    this.scene.fog.density = 0.015;
+    this._setGameplayFog();
     this.paused = false;
     if (this.playerRig) this.playerRig.visible = true;
     this._resetGameplayCamera();
@@ -738,30 +780,38 @@ class SamuraiSimulatorGame {
     this._persistSave();
   }
 
+  _setGameplayFog() {
+    if (this.scene?.fog) this.scene.fog.density = this.stageId === 'world' ? 0.005 : 0.015;
+  }
+
   _loadStage(stageId) {
-    this.stageId = stageId;
+    this.stageId = STAGE_INFO[stageId] ? stageId : 'dojo';
+    const stageInfo = STAGE_INFO[this.stageId];
     if (this.stageGroup) {
       this.scene.remove(this.stageGroup);
+      disposeStageGroup(this.stageGroup);
     }
-    this.stageGroup = buildStage(stageId);
+    this.stageGroup = buildStage(this.stageId);
     this.scene.add(this.stageGroup);
+    this.scene.background.setHex(stageInfo.background);
+    this.scene.fog.color.setHex(stageInfo.background);
+    this._setGameplayFog();
 
-    if (stageId === 'dojo') {
-      this.scene.background.setHex(0x16121e);
-      this.scene.fog.color.setHex(0x16121e);
-    } else {
-      this.scene.background.setHex(0x0f1020);
-      this.scene.fog.color.setHex(0x0f1020);
+    // Rebuild ambient sakura petals or Sanzu embers; spread them across larger maps.
+    if (this.ambientParticles.length) {
+      this.ambientParticles[0].mesh.geometry.dispose();
+      this.ambientParticles[0].mesh.material.dispose();
     }
-
-    // Rebuild ambient falling sakura petals or Sanzu embers
     this.ambientParticles.forEach((p) => this.scene.remove(p.mesh));
     this.ambientParticles = [];
 
-    const pColor = stageId === 'dojo' ? 0xff9ec6 : 0xd500f9;
+    const stageBounds = STAGE_BOUNDS[this.stageId] || STAGE_BOUNDS.dojo;
+    const particleBounds = stageBounds.type === 'rectangle'
+      ? stageBounds
+      : { minX: -stageBounds.radius, maxX: stageBounds.radius, minZ: -stageBounds.radius, maxZ: stageBounds.radius };
     const pGeo = new THREE.PlaneGeometry(0.22, 0.22);
     const pMat = new THREE.MeshBasicMaterial({
-      color: pColor,
+      color: stageInfo.particleColor,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.75
@@ -770,23 +820,29 @@ class SamuraiSimulatorGame {
     for (let i = 0; i < 45; i++) {
       const mesh = new THREE.Mesh(pGeo, pMat);
       mesh.position.set(
-        (Math.random() - 0.5) * 44,
+        particleBounds.minX + Math.random() * (particleBounds.maxX - particleBounds.minX),
         1 + Math.random() * 14,
-        (Math.random() - 0.5) * 44
+        particleBounds.minZ + Math.random() * (particleBounds.maxZ - particleBounds.minZ)
       );
       this.scene.add(mesh);
       this.ambientParticles.push({
         mesh,
+        bounds: particleBounds,
         vy: -0.8 - Math.random() * 1.1,
         vx: (Math.random() - 0.5) * 0.8,
         vz: (Math.random() - 0.5) * 0.8
       });
     }
 
-    const stageLabel = document.getElementById('stage-btn-label');
-    if (stageLabel) {
-      stageLabel.textContent = stageId === 'dojo' ? '🏯 Shiba Dojo' : '🌆 Panorama City';
+    this._clampArenaPosition(this.playerPos);
+    for (const enemy of this.enemies || []) {
+      this._clampArenaPosition(enemy.pos);
+      enemy.rig.position.copy(enemy.pos);
     }
+    if (this.playerRig) this.playerRig.position.copy(this.playerPos);
+
+    const stageLabel = document.getElementById('stage-btn-label');
+    if (stageLabel) stageLabel.textContent = stageInfo.label;
     this._persistSave();
   }
 
@@ -1073,13 +1129,11 @@ class SamuraiSimulatorGame {
 
     // Stage Toggle
     document.getElementById('btn-toggle-stage').addEventListener('click', () => {
-      const next = this.stageId === 'dojo' ? 'city' : 'dojo';
+      const currentIndex = STAGE_SEQUENCE.indexOf(this.stageId);
+      const next = STAGE_SEQUENCE[(currentIndex + 1 + STAGE_SEQUENCE.length) % STAGE_SEQUENCE.length];
       this._loadStage(next);
-      this.showBanner(
-        next === 'dojo' ? '侍' : '川',
-        next === 'dojo' ? 'SHIBA HOUSE DOJO' : 'PANORAMA CITY PLAZA',
-        next === 'dojo' ? 'Sacred Samurai Training Grounds' : 'Sanzu River Invasion Zone'
-      );
+      const stageInfo = STAGE_INFO[next];
+      this.showBanner(stageInfo.kanji, stageInfo.title, stageInfo.subtitle);
     });
 
     // Sandbox Toggle
@@ -1667,36 +1721,49 @@ class SamuraiSimulatorGame {
     const def = WAVE_DEFINITIONS[waveIdx % WAVE_DEFINITIONS.length];
     const cycleMult = 1 + Math.floor(waveIdx / WAVE_DEFINITIONS.length) * 0.35;
 
-    // Spawn Moogers
+    // Keep each encounter around the Ranger's current district so the connected map is explorable.
+    const origin = this.playerPos.clone();
+    const spawnAt = (angle, radius) => {
+      const position = new THREE.Vector3(
+        origin.x + Math.cos(angle) * radius,
+        0,
+        origin.z + Math.sin(angle) * radius
+      );
+      this._clampArenaPosition(position);
+      return { x: position.x, z: position.z };
+    };
+
+    // Spawn Moogers around the current position, using the expanded arena space.
     for (let i = 0; i < def.moogers; i++) {
       const angle = (i / def.moogers) * Math.PI * 2;
-      const r = 11 + Math.random() * 6;
+      const spawn = spawnAt(angle, 15 + Math.random() * 5);
       this._createEnemyInstance('mooger', {
         name: 'Mooger',
         hp: Math.round(70 * cycleMult),
         atk: Math.round(8 * cycleMult),
         speed: 3.1 + Math.random() * 0.7,
-        x: Math.cos(angle) * r,
-        z: Math.sin(angle) * r
+        x: spawn.x,
+        z: spawn.z
       });
     }
 
     // Spawn Spitfangs
     for (let i = 0; i < def.spitfangs; i++) {
       const angle = (i / Math.max(1, def.spitfangs)) * Math.PI * 2 + 0.5;
-      const r = 13 + Math.random() * 4;
+      const spawn = spawnAt(angle, 18 + Math.random() * 5);
       this._createEnemyInstance('spitfang', {
         name: 'Spitfang',
         hp: Math.round(115 * cycleMult),
         atk: Math.round(11 * cycleMult),
         speed: 3.8,
-        x: Math.cos(angle) * r,
-        z: Math.sin(angle) * r
+        x: spawn.x,
+        z: spawn.z
       });
     }
 
     // Spawn Nighlok Boss if defined
     if (def.boss) {
+      const bossSpawn = spawnAt(-Math.PI / 2, 14);
       const bossEnemy = this._createEnemyInstance(
         'boss',
         {
@@ -1705,8 +1772,8 @@ class SamuraiSimulatorGame {
           hp: Math.round(def.boss.hp * cycleMult),
           atk: Math.round(def.boss.atk * cycleMult),
           speed: 3.3,
-          x: 0,
-          z: -12,
+          x: bossSpawn.x,
+          z: bossSpawn.z,
           canGrowGiant: def.boss.canGrowGiant
         },
         def.boss
@@ -1725,7 +1792,11 @@ class SamuraiSimulatorGame {
 
   _createEnemyInstance(type, cfg, bossData = null) {
     const rig = createEnemyRig(type, bossData);
-    const pos = new THREE.Vector3(cfg.x || 0, 0, cfg.z || -10);
+    const pos = new THREE.Vector3(
+      Number.isFinite(cfg.x) ? cfg.x : 0,
+      0,
+      Number.isFinite(cfg.z) ? cfg.z : -10
+    );
     rig.position.copy(pos);
     this.scene.add(rig);
 
@@ -2112,11 +2183,17 @@ class SamuraiSimulatorGame {
   }
 
   _clampArenaPosition(vec) {
-    const maxR = 21.5;
-    const r = Math.hypot(vec.x, vec.z);
-    if (r > maxR) {
-      vec.x = (vec.x / r) * maxR;
-      vec.z = (vec.z / r) * maxR;
+    const bounds = STAGE_BOUNDS[this.stageId] || STAGE_BOUNDS.dojo;
+    if (bounds.type === 'rectangle') {
+      vec.x = Math.max(bounds.minX, Math.min(bounds.maxX, vec.x));
+      vec.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, vec.z));
+      return;
+    }
+    const radius = bounds.radius;
+    const distance = Math.hypot(vec.x, vec.z);
+    if (distance > radius) {
+      vec.x = (vec.x / distance) * radius;
+      vec.z = (vec.z / distance) * radius;
     }
   }
 
@@ -2196,7 +2273,7 @@ class SamuraiSimulatorGame {
     this.menuSky.visible = false;
     this.menuLightGroup.visible = false;
     this.gameplayActive = true;
-    this.scene.fog.density = 0.015;
+    this._setGameplayFog();
     this.paused = false;
     this.pendingNewGame = false;
     if (this.playerRig) this.playerRig.visible = true;
@@ -2395,6 +2472,7 @@ class SamuraiSimulatorGame {
       if (dist > stopDist) {
         toPlayer.normalize();
         e.pos.addScaledVector(toPlayer, e.speed * dt);
+        this._clampArenaPosition(e.pos);
         e.walkPhase += dt * 10;
         if (parts) {
           parts.leftLegPivot.rotation.x = Math.sin(e.walkPhase) * 0.55;
@@ -2497,6 +2575,8 @@ class SamuraiSimulatorGame {
       p.mesh.rotation.y += dt * 1.2;
       if (p.mesh.position.y < 0.1) {
         p.mesh.position.y = 14;
+        p.mesh.position.x = p.bounds.minX + Math.random() * (p.bounds.maxX - p.bounds.minX);
+        p.mesh.position.z = p.bounds.minZ + Math.random() * (p.bounds.maxZ - p.bounds.minZ);
       }
     }
   }
@@ -2514,6 +2594,12 @@ class SamuraiSimulatorGame {
       this.playerPos.y + lookHeight + offsetY,
       this.playerPos.z + offsetZ
     );
+
+    // Keep the local shadow frustum centered on the Ranger as they explore the long map.
+    if (this.directionalLight) {
+      this.directionalLight.position.set(this.playerPos.x + 14, 26, this.playerPos.z + 16);
+      this.directionalLight.target.position.set(this.playerPos.x, 0, this.playerPos.z);
+    }
 
     this.camera.position.lerp(desiredPos, 0.18);
     this.camera.lookAt(
