@@ -1,10 +1,11 @@
-const CACHE_NAME = 'samurai-3d-sim-v3';
+const CACHE_NAME = 'samurai-3d-sim-v4';
 const ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icon.svg',
-  '/samurai-opening.mp3'
+  '/samurai-opening.mp3',
+  '/samurai-theme.flac'
 ];
 
 self.addEventListener('install', (event) => {
