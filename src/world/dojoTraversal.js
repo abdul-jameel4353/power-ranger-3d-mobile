@@ -72,16 +72,28 @@ function intersectsWall(x, z, footY, wall) {
   return horizontalHit && verticalHit;
 }
 
-function canOccupy(x, z, currentY) {
-  const nextY = getDojoWalkHeight(x, z);
-  if (nextY - currentY > MAX_STEP_UP) return false;
-  if (SOLIDS.some((solid) => intersectsWall(x, z, nextY, solid))) return false;
+function intersectsTree(x, z, footY, tree) {
+  const dx = x - tree.x;
+  const dz = z - tree.z;
+  const combinedRadius = PLAYER_RADIUS + (tree.radius ?? 0.46);
+  const horizontalHit = dx * dx + dz * dz < combinedRadius * combinedRadius;
+  const baseY = tree.baseY ?? 0;
+  const topY = baseY + (tree.height ?? 5.5);
+  const verticalHit = footY < topY && footY + PLAYER_HEIGHT > baseY;
+  return horizontalHit && verticalHit;
+}
+
+function canOccupy(x, z, currentY, dojoActive, treeColliders) {
+  const nextY = dojoActive ? getDojoWalkHeight(x, z) : 0;
+  if (dojoActive && nextY - currentY > MAX_STEP_UP) return false;
+  if (dojoActive && SOLIDS.some((solid) => intersectsWall(x, z, nextY, solid))) return false;
+  if (treeColliders.some((tree) => intersectsTree(x, z, nextY, tree))) return false;
   return true;
 }
 
-/** Move a player in the dojo's X/Z plane, sliding along walls and following stairs/floors. */
-export function moveOnDojo(x, z, dx, dz) {
-  let y = getDojoWalkHeight(x, z);
+/** Move on a stage with optional Dojo walls/ramps and solid sakura trunks. */
+export function moveOnStage(x, z, dx, dz, { dojoActive = false, treeColliders = [] } = {}) {
+  let y = dojoActive ? getDojoWalkHeight(x, z) : 0;
   const distance = Math.hypot(dx, dz);
   const steps = Math.max(1, Math.ceil(distance / MAX_SUBSTEP));
   const stepX = dx / steps;
@@ -90,23 +102,28 @@ export function moveOnDojo(x, z, dx, dz) {
   for (let i = 0; i < steps; i++) {
     const nextX = x + stepX;
     const nextZ = z + stepZ;
-    if (canOccupy(nextX, nextZ, y)) {
+    if (canOccupy(nextX, nextZ, y, dojoActive, treeColliders)) {
       x = nextX;
       z = nextZ;
-      y = getDojoWalkHeight(x, z);
+      y = dojoActive ? getDojoWalkHeight(x, z) : 0;
       continue;
     }
 
-    // If a diagonal step hits a wall, try each axis independently for natural wall sliding.
-    if (canOccupy(nextX, z, y)) {
+    // If a diagonal step hits a wall or trunk, try each axis for natural sliding.
+    if (canOccupy(nextX, z, y, dojoActive, treeColliders)) {
       x = nextX;
-      y = getDojoWalkHeight(x, z);
+      y = dojoActive ? getDojoWalkHeight(x, z) : 0;
     }
-    if (canOccupy(x, nextZ, y)) {
+    if (canOccupy(x, nextZ, y, dojoActive, treeColliders)) {
       z = nextZ;
-      y = getDojoWalkHeight(x, z);
+      y = dojoActive ? getDojoWalkHeight(x, z) : 0;
     }
   }
 
   return { x, y, z };
+}
+
+/** Backwards-compatible helper used by the Dojo traversal tests. */
+export function moveOnDojo(x, z, dx, dz, treeColliders = []) {
+  return moveOnStage(x, z, dx, dz, { dojoActive: true, treeColliders });
 }

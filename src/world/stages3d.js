@@ -183,9 +183,19 @@ function buildSingleStage(stageId = 'dojo') {
       [-24, 22],
       [24, 22]
     ];
-    treeCoords.forEach(([tx, tz]) => {
+    treeCoords.forEach(([tx, tz], index) => {
+      const anchor = new THREE.Group();
+      anchor.name = 'sakura_tree_anchor';
+      anchor.position.set(tx, 0, tz);
+      anchor.userData.sakuraTreeAnchor = true;
+      anchor.userData.treeIndex = index;
+      anchor.userData.sakuraVariant = index % 2 === 0 ? 0 : 2;
+      anchor.userData.trunkRadius = 0.46;
+      anchor.userData.trunkHeight = 5.5;
+      anchor.userData.sakuraYaw = index * 1.31;
+
       const tree = new THREE.Group();
-      tree.position.set(tx, 0, tz);
+      tree.name = 'sakura_tree_fallback';
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, 4.8, 8), woodMat);
       trunk.position.y = 2.4;
       tree.add(trunk);
@@ -197,7 +207,8 @@ function buildSingleStage(stageId = 'dojo') {
       const canopy3 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.0, 1), sakuraMat);
       canopy3.position.set(-1.4, 4.8, -0.8);
       tree.add(canopy1, canopy2, canopy3);
-      group.add(tree);
+      anchor.add(tree);
+      group.add(anchor);
     });
 
     // Stone Lanterns with Warm Glow
@@ -334,7 +345,7 @@ function buildConnectedWorld() {
     world.add(stone);
   }
 
-  // Low-poly sakura trees give the two existing arenas a readable connection.
+  // Procedural sakura placeholders; gameplay swaps these anchors to the supplied tree GLB.
   const trailTrunk = new THREE.CylinderGeometry(0.4, 0.62, 4.8, 8);
   const trailCanopy = new THREE.DodecahedronGeometry(2.6, 0);
   const trailTrunkMaterial = new THREE.MeshStandardMaterial({ color: 0x503420, roughness: 0.9 });
@@ -347,9 +358,19 @@ function buildConnectedWorld() {
     [-18, 39], [-27, 50], [-19, 62], [-28, 74], [-19, 86], [-27, 94],
     [18, 43], [27, 54], [19, 66], [28, 78], [19, 89], [27, 96]
   ];
-  for (const [x, z] of treeSites) {
+  treeSites.forEach(([x, z], index) => {
+    const anchor = new THREE.Group();
+    anchor.name = 'sakura_tree_anchor';
+    anchor.position.set(x, 0, z);
+    anchor.userData.sakuraTreeAnchor = true;
+    anchor.userData.treeIndex = index + 4;
+    anchor.userData.sakuraVariant = index === 2 || index === 8 ? 1 : (index % 2 === 0 ? 0 : 2);
+    anchor.userData.trunkRadius = anchor.userData.sakuraVariant === 1 ? 0.62 : 0.46;
+    anchor.userData.trunkHeight = anchor.userData.sakuraVariant === 1 ? 7.2 : 5.5;
+    anchor.userData.sakuraYaw = (index + 4) * 1.17;
+
     const tree = new THREE.Group();
-    tree.position.set(x, 0, z);
+    tree.name = 'sakura_tree_fallback';
     const trunk = new THREE.Mesh(trailTrunk, trailTrunkMaterial);
     trunk.position.y = 2.4;
     const canopyA = new THREE.Mesh(trailCanopy, trailCanopyMaterial);
@@ -358,8 +379,9 @@ function buildConnectedWorld() {
     canopyB.scale.setScalar(0.72);
     canopyB.position.set(x < 0 ? 1.35 : -1.35, 4.9, 0.75);
     tree.add(trunk, canopyA, canopyB);
-    world.add(tree);
-  }
+    anchor.add(tree);
+    world.add(anchor);
+  });
 
   // Warm lanterns mark the route without adding extra dynamic lights on mobile.
   const lanternStone = new THREE.MeshStandardMaterial({ color: 0x777c85, roughness: 0.86 });
