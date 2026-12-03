@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 
+export const STAGE_BOUNDS = {
+  dojo: { type: 'circle', radius: 32 },
+  city: { type: 'circle', radius: 32 },
+  world: { type: 'rectangle', minX: -40, maxX: 40, minZ: -40, maxZ: 166 }
+};
+
 function createDojoFloorTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -86,7 +92,7 @@ function createCityFloorTexture() {
   return tex;
 }
 
-export function buildStage(stageId = 'dojo') {
+function buildSingleStage(stageId = 'dojo') {
   const group = new THREE.Group();
   group.name = `stage_${stageId}`;
 
@@ -94,7 +100,7 @@ export function buildStage(stageId = 'dojo') {
     // Shiba House Courtyard Floor
     const floorTex = createDojoFloorTexture();
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(28, 48),
+      new THREE.CircleGeometry(40, 64),
       new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.7, metalness: 0.1 })
     );
     floor.rotation.x = -Math.PI / 2;
@@ -103,7 +109,7 @@ export function buildStage(stageId = 'dojo') {
 
     // Outer grass/earth border
     const outerRing = new THREE.Mesh(
-      new THREE.RingGeometry(27.8, 55, 48),
+      new THREE.RingGeometry(39.8, 68, 64),
       new THREE.MeshStandardMaterial({ color: 0x1d2618, roughness: 0.9 })
     );
     outerRing.rotation.x = -Math.PI / 2;
@@ -158,8 +164,8 @@ export function buildStage(stageId = 'dojo') {
 
     // Courtyard Wooden Walls on East & West
     for (const side of [-1, 1]) {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.6, 38), woodMat);
-      wall.position.set(side * 24, 1.8, 0);
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.6, 56), woodMat);
+      wall.position.set(side * 34, 1.8, 0);
       group.add(wall);
     }
 
@@ -170,10 +176,10 @@ export function buildStage(stageId = 'dojo') {
       roughness: 0.6
     });
     const treeCoords = [
-      [-15, -14],
-      [15, -14],
-      [-15, 14],
-      [15, 14]
+      [-24, -22],
+      [24, -22],
+      [-24, 22],
+      [24, 22]
     ];
     treeCoords.forEach(([tx, tz]) => {
       const tree = new THREE.Group();
@@ -196,10 +202,10 @@ export function buildStage(stageId = 'dojo') {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x777c85, roughness: 0.8 });
     const lanternGlow = new THREE.MeshBasicMaterial({ color: 0xffb74d });
     const lanternCoords = [
-      [-8, -16],
-      [8, -16],
-      [-8, 16],
-      [8, 16]
+      [-12, -23],
+      [12, -23],
+      [-12, 23],
+      [12, 23]
     ];
     lanternCoords.forEach(([lx, lz]) => {
       const lantern = new THREE.Group();
@@ -217,7 +223,7 @@ export function buildStage(stageId = 'dojo') {
     // Stage 2: Panorama City Plaza (Sanzu Invasion)
     const floorTex = createCityFloorTexture();
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(28, 48),
+      new THREE.CircleGeometry(40, 64),
       new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.55, metalness: 0.2 })
     );
     floor.rotation.x = -Math.PI / 2;
@@ -225,7 +231,7 @@ export function buildStage(stageId = 'dojo') {
     group.add(floor);
 
     const outerAsphalt = new THREE.Mesh(
-      new THREE.RingGeometry(27.8, 60, 48),
+      new THREE.RingGeometry(39.8, 70, 64),
       new THREE.MeshStandardMaterial({ color: 0x101218, roughness: 0.85 })
     );
     outerAsphalt.rotation.x = -Math.PI / 2;
@@ -243,7 +249,7 @@ export function buildStage(stageId = 'dojo') {
 
     for (let i = 0; i < 12; i++) {
       const angle = (i / 12) * Math.PI * 2;
-      const dist = 31 + (i % 2) * 4;
+      const dist = 39 + (i % 2) * 4;
       const h = 14 + (i % 4) * 6;
       const bldg = new THREE.Mesh(new THREE.BoxGeometry(7.5, h, 7.5), bldgMat);
       bldg.position.set(Math.cos(angle) * dist, h / 2, Math.sin(angle) * dist);
@@ -274,4 +280,123 @@ export function buildStage(stageId = 'dojo') {
   }
 
   return group;
+}
+
+function buildConnectedWorld() {
+  const world = new THREE.Group();
+  world.name = 'stage_world';
+
+  // A low, continuous ground plane keeps the walk from the dojo gate to the city visible.
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(86, 218),
+    new THREE.MeshStandardMaterial({ color: 0x1b241d, roughness: 0.98 })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, -0.16, 63);
+  ground.receiveShadow = true;
+  world.add(ground);
+
+  // Reuse the expanded standalone arenas as two districts in the continuous map.
+  const dojo = buildSingleStage('dojo');
+  const city = buildSingleStage('city');
+  city.position.z = 124;
+  world.add(dojo, city);
+
+  // Sakura Trail runs through the south gate, across the grove, and into the city plaza.
+  const trail = new THREE.Mesh(
+    new THREE.PlaneGeometry(18, 82),
+    new THREE.MeshStandardMaterial({ color: 0x383238, roughness: 0.92 })
+  );
+  trail.rotation.x = -Math.PI / 2;
+  trail.position.set(0, 0.015, 58);
+  trail.receiveShadow = true;
+  world.add(trail);
+
+  const curbMaterial = new THREE.MeshStandardMaterial({ color: 0x756754, roughness: 0.85 });
+  for (const side of [-1, 1]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.2, 82), curbMaterial);
+    curb.position.set(side * 8.9, 0.06, 58);
+    world.add(curb);
+  }
+
+  const pavingMaterials = [
+    new THREE.MeshStandardMaterial({ color: 0x62594d, roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: 0x4d4947, roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: 0x716452, roughness: 0.92 })
+  ];
+  const pavingGeometry = new THREE.BoxGeometry(6.8, 0.14, 2.5);
+  for (let i = 0; i < 19; i++) {
+    const stone = new THREE.Mesh(pavingGeometry, pavingMaterials[i % pavingMaterials.length]);
+    stone.position.set(i % 2 === 0 ? -0.55 : 0.55, 0.055, 25 + i * 3.5);
+    stone.receiveShadow = true;
+    world.add(stone);
+  }
+
+  // Low-poly sakura trees give the two existing arenas a readable connection.
+  const trailTrunk = new THREE.CylinderGeometry(0.4, 0.62, 4.8, 8);
+  const trailCanopy = new THREE.DodecahedronGeometry(2.6, 0);
+  const trailTrunkMaterial = new THREE.MeshStandardMaterial({ color: 0x503420, roughness: 0.9 });
+  const trailCanopyMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf18db6,
+    emissive: 0x280817,
+    roughness: 0.75
+  });
+  const treeSites = [
+    [-18, 39], [-27, 50], [-19, 62], [-28, 74], [-19, 86], [-27, 94],
+    [18, 43], [27, 54], [19, 66], [28, 78], [19, 89], [27, 96]
+  ];
+  for (const [x, z] of treeSites) {
+    const tree = new THREE.Group();
+    tree.position.set(x, 0, z);
+    const trunk = new THREE.Mesh(trailTrunk, trailTrunkMaterial);
+    trunk.position.y = 2.4;
+    const canopyA = new THREE.Mesh(trailCanopy, trailCanopyMaterial);
+    canopyA.position.set(0, 5.4, 0);
+    const canopyB = new THREE.Mesh(trailCanopy, trailCanopyMaterial);
+    canopyB.scale.setScalar(0.72);
+    canopyB.position.set(x < 0 ? 1.35 : -1.35, 4.9, 0.75);
+    tree.add(trunk, canopyA, canopyB);
+    world.add(tree);
+  }
+
+  // Warm lanterns mark the route without adding extra dynamic lights on mobile.
+  const lanternStone = new THREE.MeshStandardMaterial({ color: 0x777c85, roughness: 0.86 });
+  const lanternGlass = new THREE.MeshBasicMaterial({ color: 0xffbd59 });
+  for (const z of [38, 56, 74, 92]) {
+    for (const x of [-11.5, 11.5]) {
+      const lantern = new THREE.Group();
+      lantern.position.set(x, 0, z);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.46, 1.5, 6), lanternStone);
+      base.position.y = 0.75;
+      const lightBox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.58, 0.55), lanternGlass);
+      lightBox.position.y = 1.8;
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.5, 6), lanternStone);
+      cap.position.y = 2.35;
+      lantern.add(base, lightBox, cap);
+      world.add(lantern);
+    }
+  }
+
+  // A second, smaller torii marks the trail's arrival at Panorama City.
+  const trailGate = new THREE.Group();
+  trailGate.position.set(0, 0, 101);
+  const gateRed = new THREE.MeshStandardMaterial({ color: 0xb71928, roughness: 0.45 });
+  const gatePillar = new THREE.CylinderGeometry(0.42, 0.52, 7.2, 10);
+  const gateLeft = new THREE.Mesh(gatePillar, gateRed);
+  gateLeft.position.set(-5, 3.6, 0);
+  const gateRight = gateLeft.clone();
+  gateRight.position.x = 5;
+  const gateTop = new THREE.Mesh(new THREE.BoxGeometry(14, 0.72, 0.95), gateRed);
+  gateTop.position.y = 7.2;
+  const gateLower = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.45, 0.75), gateRed);
+  gateLower.position.y = 5.8;
+  trailGate.add(gateLeft, gateRight, gateTop, gateLower);
+  world.add(trailGate);
+
+  return world;
+}
+
+export function buildStage(stageId = 'dojo') {
+  if (stageId === 'world') return buildConnectedWorld();
+  return buildSingleStage(stageId === 'city' ? 'city' : 'dojo');
 }
