@@ -1,0 +1,8 @@
+Third-party asset attribution
+
+“Stylized Dojo” by L. Virolainen (https://sketchfab.com/LVirolainen)
+Source: https://sketchfab.com/3d-models/stylized-dojo-a1386bb6ee5f4f2fa2123f46586a7936
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The model is used in the playable Dojo stage. Its scale and orientation were adjusted for the game.
