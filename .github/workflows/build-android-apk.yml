@@ -61,4 +61,5 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: Samurai3D-GooglePlay-AAB
-          path: android/app/build/outputs/bundle/release/app-release-unsigned.aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
