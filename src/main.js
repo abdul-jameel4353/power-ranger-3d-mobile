@@ -5,6 +5,7 @@ import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data
 import { sound } from './audio/soundEngine.js';
 import { createRangerRig, createMegazordRig, createEnemyRig } from './world/models3d.js';
 import { buildStage, STAGE_BOUNDS } from './world/stages3d.js';
+import { getDojoWalkHeight, moveOnDojo } from './world/dojoTraversal.js';
 import { KanjiDrawer } from './ui/kanjiDrawer.js';
 
 // Register Service Worker for PWA installability
@@ -183,6 +184,7 @@ class SamuraiSimulatorGame {
 
     this.dojoModelTemplate = null;
     this.dojoModelScale = 1;
+    this.dojoCollisionActive = false;
     this.dojoModelPromise = this._loadDojoModelAsset();
 
     this._initThree();
@@ -797,6 +799,8 @@ class SamuraiSimulatorGame {
   }
 
   _loadStage(stageId) {
+    this.dojoCollisionActive = false;
+    this.playerPos.y = 0;
     this.stageId = STAGE_INFO[stageId] ? stageId : 'dojo';
     const stageInfo = STAGE_INFO[this.stageId];
     if (this.stageGroup) {
@@ -888,6 +892,12 @@ class SamuraiSimulatorGame {
     const center = bounds.getCenter(new THREE.Vector3());
     model.position.set(-center.x, -bounds.min.y, -center.z);
 
+    // Open the entrance on the gameplay copy so the player can pass through the doorway.
+    for (const doorName of ['Door', 'Door001']) {
+      const door = model.getObjectByName(doorName);
+      if (door) door.visible = false;
+    }
+
     // Give the stage its own disposable geometry/materials while retaining the tiny source template.
     model.traverse((object) => {
       if (!object.isMesh) return;
@@ -916,6 +926,24 @@ class SamuraiSimulatorGame {
       anchor.add(this._createPlayableDojoModel());
       anchor.userData.playableDojoReplacement = true;
     }
+    this.dojoCollisionActive = anchors.length > 0;
+    if (this.dojoCollisionActive) {
+      this.playerPos.y = getDojoWalkHeight(this.playerPos.x, this.playerPos.z);
+      if (this.playerRig) this.playerRig.position.copy(this.playerPos);
+    }
+  }
+
+  _movePlayerBy(dx, dz) {
+    if (this.dojoCollisionActive) {
+      const next = moveOnDojo(this.playerPos.x, this.playerPos.z, dx, dz);
+      this.playerPos.set(next.x, next.y, next.z);
+      this._clampArenaPosition(this.playerPos);
+      this.playerPos.y = getDojoWalkHeight(this.playerPos.x, this.playerPos.z);
+      return;
+    }
+    this.playerPos.x += dx;
+    this.playerPos.z += dz;
+    this._clampArenaPosition(this.playerPos);
   }
 
   _rebuildPlayerModel() {
@@ -1619,8 +1647,8 @@ class SamuraiSimulatorGame {
       0,
       Math.cos(this.playerYaw)
     );
-    this.playerPos.addScaledVector(forward, this.isMegazord ? 0.9 : 0.55);
-    this._clampArenaPosition(this.playerPos);
+    const lunge = this.isMegazord ? 0.9 : 0.55;
+    this._movePlayerBy(forward.x * lunge, forward.z * lunge);
 
     // Spawn 3D Elemental Slash Arc Mesh
     const reach = this.isMegazord ? 5.8 : this.isSuperSamurai ? 3.6 : 3.0;
@@ -2449,8 +2477,7 @@ class SamuraiSimulatorGame {
 
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
-      this.playerPos.addScaledVector(this.dashDir, 18.5 * dt);
-      this._clampArenaPosition(this.playerPos);
+      this._movePlayerBy(this.dashDir.x * 18.5 * dt, this.dashDir.z * 18.5 * dt);
     } else if (inputMag > 0.08) {
       // Camera-relative movement direction
       const camForward = new THREE.Vector3(
@@ -2475,8 +2502,8 @@ class SamuraiSimulatorGame {
         this.customSpdMult *
         (this.isMegazord ? 1.2 : 1.0);
 
-      this.playerPos.addScaledVector(moveDir, moveSpeed * inputMag * dt);
-      this._clampArenaPosition(this.playerPos);
+      const travel = moveSpeed * inputMag * dt;
+      this._movePlayerBy(moveDir.x * travel, moveDir.z * travel);
 
       this.playerYaw = Math.atan2(moveDir.x, moveDir.z);
     }
