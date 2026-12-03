@@ -6,3 +6,10 @@ License: Creative Commons Attribution 4.0 International (CC BY 4.0)
 https://creativecommons.org/licenses/by/4.0/
 
 The model is used in the playable Dojo stage. Its scale and orientation were adjusted for the game.
+
+“Cherry Blossom Trees” by Jagobo (https://sketchfab.com/jagobo)
+Source: https://sketchfab.com/3d-models/cherry-blossom-trees-f69be55d2e4f4f73b568ebb185bd8496
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The model is used for the Sakura trees in the playable stages. The three-tree sample scene is split into individual variants, which are scaled and rotated for placement.
