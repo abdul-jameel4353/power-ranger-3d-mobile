@@ -6,7 +6,7 @@ A full-screen 3D mobile web game and Progressive Web App (PWA) built with Three.
 - **All 6 Samurai Rangers**: Red (火 Fire), Blue (水 Water), Pink (天 Sky), Green (木 Forest), Yellow (土 Earth), and Gold (光 Light).
 - **Interactive Samuraizer Kanji Morpher**: Draw elemental Kanji symbols directly on your phone screen to Morph, switch Rangers, or trigger Super Samurai Mode.
 - **3D Combat & Power Disks**: Virtual thumbstick + 4-hit Spin Sword combos, elemental Disk Spin attacks, and collectible Power Disks (Beetle, Swordfish, Tiger, Black Box).
-- **Three 3D Stages**: The playable Shiba House Dojo features the uploaded Stylized Dojo model with solid walls, climbable stairs, and an accessible interior, alongside expanded Panorama City Plaza and a connected Sakura Trail world linking both districts.
+- **Three 3D Stages**: The playable Shiba House Dojo features the uploaded Stylized Dojo model with solid walls, climbable stairs, and an accessible interior, alongside expanded Panorama City Plaza and a connected Sakura Trail world linking both districts. The Dojo corners and Sakura Trail use the supplied three-variant cherry blossom tree model, with solid trunk collision.
 - **Giant Nighlok Bosses & Samurai Megazord**: Defeat Octoroo, Dayu, Deker, and Master Xandred, then combine the Folding Zords into the 3D Samurai Megazord when bosses grow giant!
 
 ## Run Locally
@@ -18,3 +18,4 @@ npm run dev
 
 ## Third-party asset attribution
 - “Stylized Dojo” by L. Virolainen, sourced from [Sketchfab](https://sketchfab.com/3d-models/stylized-dojo-a1386bb6ee5f4f2fa2123f46586a7936), licensed under [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). The model is included in the playable Dojo stage; its scale and orientation were adjusted for the game.
+- “Cherry Blossom Trees” by Jagobo, sourced from [Sketchfab](https://sketchfab.com/3d-models/cherry-blossom-trees-f69be55d2e4f4f73b568ebb185bd8496), licensed under [Creative Commons Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). Its three tree variants are separated from the sample scene, then scaled and rotated for the game.
