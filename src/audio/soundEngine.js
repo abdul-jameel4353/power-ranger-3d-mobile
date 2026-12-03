@@ -5,8 +5,14 @@ class SoundEngine {
     this.volume = 0.8;
     this.muted = false;
     this.bgmPlaying = false;
-    this.bgmTimer = null;
-    this.bgmStep = 0;
+    this.bgmAudio = typeof Audio !== 'undefined' ? new Audio('/samurai-theme.flac') : null;
+    if (this.bgmAudio) {
+      this.bgmAudio.preload = 'none';
+      this.bgmAudio.loop = true;
+      this.bgmAudio.playsInline = true;
+      this.bgmAudio.addEventListener('play', () => { this.bgmPlaying = true; });
+      this.bgmAudio.addEventListener('pause', () => { this.bgmPlaying = false; });
+    }
   }
 
   init() {
@@ -30,10 +36,12 @@ class SoundEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(next, this.ctx.currentTime, 0.04);
     }
+    if (this.bgmAudio) this.bgmAudio.volume = next;
   }
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.bgmAudio) this.bgmAudio.muted = this.muted;
     if (this.muted) {
       this.stopBgm();
     } else {
@@ -43,36 +51,24 @@ class SoundEngine {
   }
 
   startBgm() {
-    if (this.muted || this.bgmPlaying) return;
+    if (this.muted || this.bgmPlaying || !this.bgmAudio) return;
     this.init();
-    if (!this.ctx) return;
-    this.bgmPlaying = true;
-    const scale = [146.83, 164.81, 174.61, 220.0, 261.63, 293.66, 329.63]; // D Japanese In-sen / minor pentatonic
-    const pattern = [0, 0, 3, 4, 5, 3, 2, 0, 0, 0, 4, 5, 6, 5, 3, 2];
-
-    this.bgmTimer = setInterval(() => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-      const step = this.bgmStep % 16;
-      this.bgmStep++;
-
-      // Taiko drum on beats 0, 3, 6, 8, 12, 14
-      if ([0, 3, 6, 8, 12, 14].includes(step)) {
-        this._taikoBeat(step === 0 || step === 8 ? 85 : 110, step === 0 ? 0.14 : 0.09);
-      }
-      // Shamisen pluck melody
-      if (step % 2 === 0 || step === 7 || step === 15) {
-        const freq = scale[pattern[step]];
-        this._shamisenPluck(freq, 0.06);
-      }
-    }, 185);
+    this.bgmAudio.volume = this.volume;
+    this.bgmAudio.muted = false;
+    try {
+      const playback = this.bgmAudio.play();
+      this.bgmPlaying = true;
+      playback?.catch?.(() => {
+        if (this.bgmAudio?.paused) this.bgmPlaying = false;
+      });
+    } catch (error) {
+      this.bgmPlaying = false;
+    }
   }
 
   stopBgm() {
     this.bgmPlaying = false;
-    if (this.bgmTimer) {
-      clearInterval(this.bgmTimer);
-      this.bgmTimer = null;
-    }
+    this.bgmAudio?.pause();
   }
 
   _taikoBeat(freq, vol) {
@@ -88,27 +84,6 @@ class SoundEngine {
     gain.connect(this.masterGain || this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.19);
-  }
-
-  _shamisenPluck(freq, vol) {
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, now);
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(freq * 2.5, now);
-
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain || this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.16);
   }
 
   playSwordSlash(comboStep = 1) {
