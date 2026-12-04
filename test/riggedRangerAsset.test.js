@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+import { createNinjaRunPose, applyNinjaRunPose } from '../src/world/ninjaRunPose.js';
+import { createRangerSwordProp } from '../src/world/models3d.js';
 
 // The asset embeds a texture. These minimal browser globals let Three.js parse its GLB in Node.
 globalThis.self ??= globalThis;
@@ -36,4 +38,43 @@ test('the Red Ranger GLB contains a skinned mesh and the five selected clips', a
   walk.play();
   for (let frame = 0; frame < 20; frame++) mixer.update(1 / 30);
   assert.ok(initialRotation.angleTo(animatedBone.quaternion) > 0.001, 'Walk should animate the cloned skeleton');
+});
+
+test('the Red Ranger ninja run keeps both arms behind while preserving the leg cycle', async () => {
+  const bytes = await readFile(new URL('../public/red-ranger-rigged.glb', import.meta.url));
+  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const gltf = await new GLTFLoader().parseAsync(arrayBuffer, '');
+  const runClip = gltf.animations.find((clip) => clip.name === 'Run');
+  const pose = createNinjaRunPose(runClip);
+  assert.ok(pose, 'the Run clip should contain the arm tracks used for the ninja pose');
+
+  const model = cloneSkeleton(gltf.scene);
+  const rightHandBone = model.getObjectByName('DEF-handR');
+  model.updateMatrixWorld(true);
+  const sword = createRangerSwordProp({ glowHex: 0xff2222 });
+  const handWorldRotation = rightHandBone.getWorldQuaternion(new THREE.Quaternion());
+  const modelWorldRotation = model.getWorldQuaternion(new THREE.Quaternion());
+  const swordForwardRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+  sword.quaternion.copy(handWorldRotation.invert().multiply(modelWorldRotation.multiply(swordForwardRotation)));
+  rightHandBone.add(sword);
+
+  const mixer = new THREE.AnimationMixer(model);
+  const run = mixer.clipAction(runClip);
+  run.play();
+  for (const time of [0, 0.15, 0.3, 0.45, 0.6, 0.74]) {
+    mixer.setTime(time);
+    const spine = model.getObjectByName('DEF-spine');
+    const runSpineRotation = spine.quaternion.clone();
+    applyNinjaRunPose(model, pose, 1);
+    model.updateMatrixWorld(true);
+
+    const leftHand = model.getObjectByName('DEF-handL').getWorldPosition(new THREE.Vector3());
+    const rightHand = rightHandBone.getWorldPosition(new THREE.Vector3());
+    const swordTip = sword.getObjectByName('rigged_red_sword_tip').getWorldPosition(new THREE.Vector3());
+    const swordDirection = swordTip.sub(rightHand).normalize();
+    assert.ok(leftHand.z < -0.04, `left hand should trail clearly behind at ${time.toFixed(2)}s`);
+    assert.ok(rightHand.z < -0.04, `right hand should trail clearly behind at ${time.toFixed(2)}s`);
+    assert.ok(swordDirection.z < -0.99, `sword should point behind at ${time.toFixed(2)}s`);
+    assert.ok(runSpineRotation.angleTo(spine.quaternion) > 0.06, 'torso should lean forward during the ninja run');
+  }
 });
