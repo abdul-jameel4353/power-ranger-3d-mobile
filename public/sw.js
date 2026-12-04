@@ -1,9 +1,12 @@
-const CACHE_NAME = 'samurai-3d-sim-v12';
+const CACHE_NAME = 'samurai-3d-sim-v13-icon';
 const ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
   '/samurai-opening.mp3',
   '/samurai-theme.flac',
   '/stylized-dojo.glb',
