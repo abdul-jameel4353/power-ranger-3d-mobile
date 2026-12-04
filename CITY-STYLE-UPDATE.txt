@@ -1,0 +1,13 @@
+Reference-inspired City graphics update
+
+This update brings the supplied screenshot's broad look into live 3D gameplay: a daytime blue sky, matte pale-stone plaza paving, a soft windowed skyline, an instanced green tree line, and warmer daylight. Ranger suit materials now have a restrained satin highlight. Mobile performance is kept in mind: the skyline is simple and the trees are instanced; no heavy depth-of-field or post-processing is added.
+
+It does not paste the screenshot into the game or create a new Pink Ranger model. The screenshot is a 2D reference only. The playable Red Ranger still uses the existing rigged GLB; the other Ranger designs remain the game's existing procedural models, with the material polish shared across them. An exact Pink Ranger silhouette would need a rigged Pink 3D asset.
+
+To view the updated city in-game: open Pause, tap the stage button until “Panorama City” appears, then resume. The connected Sakura Trail also inherits the daylight sky. The Dojo remains its own look.
+
+Files included: src/main.js, src/world/stages3d.js, src/world/models3d.js, src/world/ninjaRunPose.js, public/sw.js (cache v11), README.md, and visual/asset regression tests. The Red Ranger GLB and existing stage assets are not duplicated in this ZIP.
+
+Validation: all 10 tests pass, JavaScript checks and git diff --check pass, and the production build succeeds. Vite prints the existing non-fatal large-bundle warning. The running preview serves the updated files; verify appearance on the target phone after reload.
+
+No GitHub push was made. Apply on top of the integrated project and review existing branch changes first.
