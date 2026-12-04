@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { App } from '@capacitor/app';
-import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
+import { RANGERS, POWER_DISKS, STORE_SAFE_NAMES } from './data/rangers.js';
 import { sound } from './audio/soundEngine.js';
-import { createRangerRig, createRangerSwordProp, createMegazordRig, createEnemyRig } from './world/models3d.js';
+import { createRangerRig, createRangerSwordProp, createMegazordRig } from './world/models3d.js';
 import { buildStage, STAGE_BOUNDS } from './world/stages3d.js';
 import { getDojoWalkHeight, moveOnStage } from './world/dojoTraversal.js';
 import { createNinjaRunPose, applyNinjaRunPose } from './world/ninjaRunPose.js';
+import { getBlockedMoveImpact, startRagdollPhysics, stepRagdollPhysics } from './world/ragdollPhysics.js';
 import { KanjiDrawer } from './ui/kanjiDrawer.js';
 
 // Register Service Worker for PWA installability
@@ -73,7 +74,7 @@ const MENU_COPY = {
   en: {
     brandKicker: 'SHIBA CLAN · SAMURAI DIVISION', brandTitle: 'THE SIX ELEMENTS', ready: 'READY FOR BATTLE',
     eyebrow: 'THE NIGHLOK RETURN', titleLine1: 'POWER RANGERS', titleLine2: 'SAMURAI', subtitle: 'Protect the city. Defend the seal. Stand together.',
-    play: 'PLAY', playHint: 'BEGIN A NEW JOURNEY', resume: 'RESUME', noSave: 'NO SAVED JOURNEY', continueHint: 'CONTINUE · WAVE {wave}',
+    play: 'PLAY', playHint: 'BEGIN A NEW JOURNEY', resume: 'RESUME', noSave: 'NO SAVED JOURNEY', continueHint: 'CONTINUE EXPLORING',
     rangerSelect: 'RANGER SELECT', rangerHint: 'CHOOSE YOUR SAMURAI', options: 'OPTIONS', optionsHint: 'TUNE YOUR EXPERIENCE',
     language: 'LANGUAGE', quit: 'QUIT', quitHint: 'EXIT THE GAME', teamNote: 'ONE TEAM · SIX ELEMENTS · ONE OATH',
     settingsKicker: 'GAME SETTINGS', back: 'BACK', graphics: 'GRAPHICS', graphicsHint: 'QUALITY PRESET', low: 'LOW', high: 'HIGH',
@@ -88,7 +89,7 @@ const MENU_COPY = {
   ja: {
     brandKicker: '志葉家 · 侍の部隊', brandTitle: '六つの元素', ready: '戦いの準備完了',
     eyebrow: 'ナイロックが戻ってきた', titleLine1: 'パワーレンジャー', titleLine2: 'サムライ', subtitle: '街を守れ。封印を守れ。心をひとつに。',
-    play: 'プレイ', playHint: '新しい旅を始める', resume: '再開', noSave: 'セーブデータなし', continueHint: '続きから · 第{wave}波',
+    play: 'プレイ', playHint: '新しい旅を始める', resume: '再開', noSave: 'セーブデータなし', continueHint: '探索を続ける',
     rangerSelect: 'レンジャー選択', rangerHint: '侍を選ぶ', options: 'オプション', optionsHint: 'ゲーム設定',
     language: '言語', quit: '終了', quitHint: 'ゲームを終了する', teamNote: '一つのチーム · 六つの元素 · 一つの誓い',
     settingsKicker: 'ゲーム設定', back: '戻る', graphics: 'グラフィック', graphicsHint: '画質設定', low: '低', high: '高',
@@ -168,6 +169,8 @@ class SamuraiSimulatorGame {
     this.keys = {};
     this.dashTimer = 0;
     this.dashDir = new THREE.Vector3();
+    this.ragdollState = null;
+    this.ragdollCooldown = 0;
 
     // Attack & animation states
     this.comboStep = 0;
@@ -190,7 +193,7 @@ class SamuraiSimulatorGame {
     this.currentRenderPixelRatio = 1;
     this.renderPerf = { elapsed: 0, frames: 0, slowSamples: 0, smoothSamples: 0 };
 
-    // Wave & Enemies
+    // Legacy wave state remains in saves for backward compatibility.
     this.currentWaveIndex = 0;
     this.enemies = [];
     this.activeBoss = null;
@@ -286,17 +289,12 @@ class SamuraiSimulatorGame {
       isSuperSamurai: this.isSuperSamurai,
       isMegazord: this.isMegazord,
       megazordTimer: this.megazordTimer,
-      playerPosition: this.playerPos.toArray(),
+      playerPosition: this.ragdollState
+        ? [this.playerPos.x, this.ragdollState.basePosition.y, this.playerPos.z]
+        : this.playerPos.toArray(),
       playerYaw: this.playerYaw,
-      enemyStates: nextWave === null ? this.enemies.map((enemy) => ({
-        type: enemy.type,
-        hp: enemy.hp,
-        maxHp: enemy.maxHp,
-        position: enemy.pos.toArray(),
-        isGiant: enemy.isGiant,
-        attackCooldown: enemy.attackCooldown,
-        walkPhase: enemy.walkPhase
-      })) : [],
+      // Kept as an empty legacy field so older save shapes remain compatible.
+      enemyStates: [],
       savedAt: Date.now()
     };
   }
@@ -665,9 +663,7 @@ class SamuraiSimulatorGame {
     button.disabled = !available;
     button.setAttribute('aria-disabled', String(!available));
     const strings = MENU_COPY[this.settings?.language === 'ja' ? 'ja' : 'en'];
-    hint.textContent = available
-      ? strings.continueHint.replace('{wave}', String((this.saveData.session.currentWaveIndex || 0) + 1))
-      : strings.noSave;
+    hint.textContent = available ? strings.continueHint : strings.noSave;
   }
 
   _showMenuPage(page) {
@@ -783,33 +779,10 @@ class SamuraiSimulatorGame {
     if (this.playerRig) this.playerRig.visible = true;
     this._resetGameplayCamera();
     this._spawnWave(this.currentWaveIndex);
-    this._restoreEnemyStates(session.enemyStates || []);
     this._updateHUD();
     this._persistSave();
     sound.init();
     sound.startBgm();
-  }
-
-  _restoreEnemyStates(states) {
-    if (!Array.isArray(states)) return;
-    states.forEach((state, index) => {
-      const enemy = this.enemies[index];
-      if (!enemy || enemy.type !== state.type) return;
-      enemy.hp = safeNumber(state.hp, enemy.hp, 1, enemy.maxHp);
-      if (Array.isArray(state.position) && state.position.length === 3) {
-        enemy.pos.fromArray(state.position);
-        enemy.rig.position.copy(enemy.pos);
-      }
-      enemy.attackCooldown = safeNumber(state.attackCooldown, 0.8, 0, 10);
-      enemy.walkPhase = safeNumber(state.walkPhase, enemy.walkPhase, -10000, 10000);
-      if (state.isGiant && enemy.type === 'boss') {
-        enemy.isGiant = true;
-        enemy.maxHp = safeNumber(state.maxHp, Math.round(enemy.maxHp * 1.6), 1, 1000000);
-        enemy.hp = safeNumber(state.hp, enemy.maxHp, 1, enemy.maxHp);
-        enemy.rig.scale.setScalar(enemy.baseScale * 2.55);
-        this.zordGauge = Math.max(this.zordGauge, 100);
-      }
-    });
   }
 
   _resetGameplayCamera() {
@@ -828,6 +801,8 @@ class SamuraiSimulatorGame {
     for (const enemy of this.enemies || []) this.scene.remove(enemy.rig);
     this.enemies = [];
     this.activeBoss = null;
+    this.ragdollState = null;
+    this.ragdollCooldown = 0;
     for (const projectile of this.projectiles || []) this.scene.remove(projectile.mesh);
     this.projectiles = [];
     for (const visual of this.vfxMeshes || []) this.scene.remove(visual.mesh);
@@ -1143,8 +1118,11 @@ class SamuraiSimulatorGame {
   }
 
   _movePlayerBy(dx, dz) {
+    const startX = this.playerPos.x;
+    const startY = this.playerPos.y;
+    const startZ = this.playerPos.z;
     if (this.dojoCollisionActive || this.sakuraTreeColliders.length) {
-      const next = moveOnStage(this.playerPos.x, this.playerPos.z, dx, dz, {
+      const next = moveOnStage(startX, startZ, dx, dz, {
         dojoActive: this.dojoCollisionActive,
         treeColliders: this.sakuraTreeColliders
       });
@@ -1153,11 +1131,40 @@ class SamuraiSimulatorGame {
       this.playerPos.y = this.dojoCollisionActive
         ? getDojoWalkHeight(this.playerPos.x, this.playerPos.z)
         : 0;
-      return;
+    } else {
+      this.playerPos.x += dx;
+      this.playerPos.z += dz;
+      this._clampArenaPosition(this.playerPos);
     }
-    this.playerPos.x += dx;
-    this.playerPos.z += dz;
-    this._clampArenaPosition(this.playerPos);
+
+    const floorY = this.playerPos.y;
+    this.playerRig?.position.copy(this.playerPos);
+    if (this.ragdollCooldown <= 0 && !this.ragdollState) {
+      const collisionImpact = getBlockedMoveImpact(
+        dx,
+        dz,
+        this.playerPos.x - startX,
+        this.playerPos.z - startZ
+      );
+      if (collisionImpact) this._triggerRagdoll('collision', collisionImpact);
+
+      const fallDistance = startY - floorY;
+      if (!this.ragdollState && fallDistance > 0.85 && startY > 0.75) {
+        this.playerPos.y = startY;
+        this.playerRig?.position.copy(this.playerPos);
+        const started = this._triggerRagdoll('fall', {
+          x: dx,
+          z: dz,
+          strength: Math.min(1.35, 0.7 + fallDistance * 0.25),
+          fallHeight: fallDistance,
+          floorY
+        });
+        if (!started) {
+          this.playerPos.y = floorY;
+          this.playerRig?.position.copy(this.playerPos);
+        }
+      }
+    }
   }
 
   _loadRiggedRedRanger() {
@@ -1253,6 +1260,7 @@ class SamuraiSimulatorGame {
   }
 
   _setPlayerAnimation(name, restart = false) {
+    if (this.ragdollState) return false;
     const next = this.playerAnimationActions?.[name];
     if (!next) return false;
     if (this.playerAnimationName === name && !restart) return true;
@@ -1269,7 +1277,7 @@ class SamuraiSimulatorGame {
   }
 
   _triggerRiggedRedAttack() {
-    if (!this.playerRig?.userData.riggedRanger) return false;
+    if (this.ragdollState || !this.playerRig?.userData.riggedRanger) return false;
     const attack = this.playerAnimationActions.Attack;
     if (!attack) return false;
     this.riggedAttackTimer = attack.getClip().duration / RIGGED_ATTACK_ANIMATION_RATE;
@@ -1278,7 +1286,7 @@ class SamuraiSimulatorGame {
   }
 
   _applyPlayerRigYaw(dt = 0) {
-    if (!this.playerRig) return;
+    if (!this.playerRig || this.ragdollState) return;
     const targetYaw = this.playerYaw + (this.playerRig.userData.facingYawOffset || 0);
     if (!Number.isFinite(this.playerVisualYaw) || dt <= 0) {
       this.playerVisualYaw = targetYaw;
@@ -1317,6 +1325,36 @@ class SamuraiSimulatorGame {
     );
   }
 
+  _triggerRagdoll(reason, impact = {}) {
+    if (
+      !this.gameplayActive || this.paused || this.ragdollState || this.ragdollCooldown > 0 ||
+      !this.playerRig
+    ) return false;
+
+    this.playerRig.position.copy(this.playerPos);
+    this.ragdollState = startRagdollPhysics(this.playerRig, impact);
+    if (!this.ragdollState) return false;
+    this.ragdollState.reason = reason;
+    this.ragdollCooldown = this.ragdollState.duration + 1.4;
+    this.attackAnimTimer = 0;
+    this.riggedAttackTimer = 0;
+    this.dashTimer = 0;
+    return true;
+  }
+
+  _updateRagdoll(dt) {
+    if (!this.ragdollState || !this.playerRig) return false;
+    const state = this.ragdollState;
+    const stillFalling = stepRagdollPhysics(this.playerRig, state, dt);
+    this.playerPos.set(state.basePosition.x, this.playerRig.position.y, state.basePosition.z);
+    if (!stillFalling) {
+      this.playerPos.copy(state.basePosition);
+      this.ragdollState = null;
+      this._rebuildPlayerModel();
+    }
+    return true;
+  }
+
   _rebuildPlayerModel() {
     if (this.playerAnimationMixer && this.playerRig) {
       this.playerAnimationMixer.stopAllAction();
@@ -1327,6 +1365,8 @@ class SamuraiSimulatorGame {
     this.playerAnimationName = null;
     this.riggedAttackTimer = 0;
     this.riggedNinjaRunPose = null;
+    if (this.ragdollState?.basePosition) this.playerPos.y = this.ragdollState.basePosition.y;
+    this.ragdollState = null;
 
     if (this.playerRig) this.scene.remove(this.playerRig);
     if (this.isMegazord) {
@@ -1697,10 +1737,12 @@ class SamuraiSimulatorGame {
       );
     });
 
-    document.getElementById('btn-next-wave').addEventListener('click', () => {
-      this.currentWaveIndex = (this.currentWaveIndex + 1) % WAVE_DEFINITIONS.length;
-      this._spawnWave(this.currentWaveIndex);
-    });
+    const nextWaveButton = document.getElementById('btn-next-wave');
+    if (nextWaveButton) {
+      nextWaveButton.hidden = true;
+      nextWaveButton.disabled = true;
+      nextWaveButton.setAttribute('aria-hidden', 'true');
+    }
 
     // Kanji Modal Buttons
     document.getElementById('btn-close-kanji').addEventListener('click', () => {
@@ -2201,127 +2243,39 @@ class SamuraiSimulatorGame {
   }
 
   // =========================================================
-  // WAVES, MOOGERS & GIANT NIGHLOK BOSSES
+  // FREE-ROAM COMPATIBILITY: clear legacy waves on start/resume
   // =========================================================
 
-  _spawnWave(waveIdx) {
+  _spawnWave(_waveIdx) {
     this.pendingNextWaveIndex = null;
-    // Clear existing enemies
-    this.enemies.forEach((e) => this.scene.remove(e.rig));
+    if (this._pendingWaveTimeout) {
+      clearTimeout(this._pendingWaveTimeout);
+      this._pendingWaveTimeout = null;
+    }
+
+    // Clear any enemies restored from an older save. Free-roam never creates waves.
+    this.enemies.forEach((enemy) => this.scene.remove(enemy.rig));
     this.enemies = [];
     this.activeBoss = null;
-
-    const def = WAVE_DEFINITIONS[waveIdx % WAVE_DEFINITIONS.length];
-    const cycleMult = 1 + Math.floor(waveIdx / WAVE_DEFINITIONS.length) * 0.35;
-
-    // Keep each encounter around the Ranger's current district so the connected map is explorable.
-    const origin = this.playerPos.clone();
-    const spawnAt = (angle, radius) => {
-      const position = new THREE.Vector3(
-        origin.x + Math.cos(angle) * radius,
-        0,
-        origin.z + Math.sin(angle) * radius
-      );
-      this._clampArenaPosition(position);
-      return { x: position.x, z: position.z };
-    };
-
-    // Spawn Moogers around the current position, using the expanded arena space.
-    for (let i = 0; i < def.moogers; i++) {
-      const angle = (i / def.moogers) * Math.PI * 2;
-      const spawn = spawnAt(angle, 15 + Math.random() * 5);
-      this._createEnemyInstance('mooger', {
-        name: 'Mooger',
-        hp: Math.round(70 * cycleMult),
-        atk: Math.round(8 * cycleMult),
-        speed: 3.1 + Math.random() * 0.7,
-        x: spawn.x,
-        z: spawn.z
-      });
-    }
-
-    // Spawn Spitfangs
-    for (let i = 0; i < def.spitfangs; i++) {
-      const angle = (i / Math.max(1, def.spitfangs)) * Math.PI * 2 + 0.5;
-      const spawn = spawnAt(angle, 18 + Math.random() * 5);
-      this._createEnemyInstance('spitfang', {
-        name: 'Spitfang',
-        hp: Math.round(115 * cycleMult),
-        atk: Math.round(11 * cycleMult),
-        speed: 3.8,
-        x: spawn.x,
-        z: spawn.z
-      });
-    }
-
-    // Spawn Nighlok Boss if defined
-    if (def.boss) {
-      const bossSpawn = spawnAt(-Math.PI / 2, 14);
-      const bossEnemy = this._createEnemyInstance(
-        'boss',
-        {
-          name: def.boss.name,
-          title: def.boss.title,
-          hp: Math.round(def.boss.hp * cycleMult),
-          atk: Math.round(def.boss.atk * cycleMult),
-          speed: 3.3,
-          x: bossSpawn.x,
-          z: bossSpawn.z,
-          canGrowGiant: def.boss.canGrowGiant
-        },
-        def.boss
-      );
-      this.activeBoss = bossEnemy;
-    }
-
-    this.showBanner(
-      '陣',
-      `WAVE ${waveIdx + 1}: ${def.title.toUpperCase()}`,
-      def.subtitle
-    );
+    this.enemyHud?.forEach((element) => element.remove());
+    this.enemyHud?.clear();
     this._updateHUD();
     if (this.gameplayActive) this._persistSave();
   }
 
-  _createEnemyInstance(type, cfg, bossData = null) {
-    const rig = createEnemyRig(type, bossData);
-    const pos = new THREE.Vector3(
-      Number.isFinite(cfg.x) ? cfg.x : 0,
-      0,
-      Number.isFinite(cfg.z) ? cfg.z : -10
-    );
-    rig.position.copy(pos);
-    this.scene.add(rig);
-
-    const enemy = {
-      type,
-      name: cfg.name,
-      title: cfg.title || '',
-      rig,
-      pos,
-      maxHp: cfg.hp,
-      hp: cfg.hp,
-      atk: cfg.atk,
-      speed: cfg.speed,
-      attackCooldown: 0.8 + Math.random() * 0.8,
-      canGrowGiant: Boolean(cfg.canGrowGiant),
-      isGiant: false,
-      baseScale: bossData?.scale || (type === 'spitfang' ? 1.15 : 1.0),
-      hitFlash: 0,
-      walkPhase: Math.random() * Math.PI * 2
-    };
-    this.enemies.push(enemy);
-    return enemy;
+  _createEnemyInstance() {
+    // Kept as a compatibility stub for old wave callers; free-roam creates no enemies.
+    return null;
   }
 
   _findNearestEnemy(maxRange = 20) {
     let best = null;
     let bestDist = maxRange;
-    for (const e of this.enemies) {
-      const d = e.pos.distanceTo(this.playerPos);
-      if (d < bestDist) {
-        bestDist = d;
-        best = e;
+    for (const enemy of this.enemies) {
+      const distance = enemy.pos.distanceTo(this.playerPos);
+      if (distance < bestDist) {
+        bestDist = distance;
+        best = enemy;
       }
     }
     return best;
@@ -2413,39 +2367,12 @@ class SamuraiSimulatorGame {
       '#ffd700'
     );
 
-    // Check if wave cleared
     if (this.enemies.length === 0) {
-      const def = WAVE_DEFINITIONS[this.currentWaveIndex % WAVE_DEFINITIONS.length];
-      this.pendingNextWaveIndex = this.currentWaveIndex + 1;
-      this.saveData.honor += def.rewardHonor;
-
-      // Auto-unlock next Ranger on wave clear!
-      const nextWaveNum = this.currentWaveIndex + 2;
-      RANGERS.forEach((r) => {
-        if (r.unlockWave <= nextWaveNum && !this.saveData.unlockedRangers.includes(r.id)) {
-          this.saveData.unlockedRangers.push(r.id);
-        }
-      });
-
+      this.pendingNextWaveIndex = null;
       this._persistSave();
       this._renderRangerQuickBar();
       this._updateHUD();
-
-      this.showBanner(
-        '勝',
-        `WAVE ${this.currentWaveIndex + 1} CLEARED! (+${def.rewardHonor} 誉)`,
-        'Next Sanzu Wave approaching...'
-      );
-
-      if (this._pendingWaveTimeout) clearTimeout(this._pendingWaveTimeout);
-      this._pendingWaveTimeout = setTimeout(() => {
-        this._pendingWaveTimeout = null;
-        if (!this.gameplayActive) return;
-        this.currentWaveIndex = this.pendingNextWaveIndex ?? (this.currentWaveIndex + 1);
-        this.pendingNextWaveIndex = null;
-        this.hp = this.maxHp;
-        this._spawnWave(this.currentWaveIndex);
-      }, 2600);
+      this.showBanner('探索', 'AREA CLEAR', 'Keep exploring — no new waves will arrive.');
     } else {
       this._persistSave();
       this._updateHUD();
@@ -2648,8 +2575,8 @@ class SamuraiSimulatorGame {
       zordBtn.classList.remove('ready');
     }
 
-    document.getElementById('hud-wave-num').textContent = `WAVE ${this.currentWaveIndex + 1}`;
-    document.getElementById('hud-enemies-left').textContent = `${this.enemies.length} Foes`;
+    document.getElementById('hud-wave-num').textContent = 'FREE ROAM';
+    document.getElementById('hud-enemies-left').textContent = 'Explore freely';
     document.getElementById('hud-honor-val').textContent = String(this.saveData.honor);
 
     const sbLabel = document.getElementById('sandbox-btn-label');
@@ -2837,6 +2764,14 @@ class SamuraiSimulatorGame {
       100,
       this.symbolPower + dt * 6.5 * this.currentRanger.stats.symbolRate
     );
+    this.ragdollCooldown = Math.max(0, this.ragdollCooldown - dt);
+    if (this.ragdollState) {
+      this.attackAnimTimer = 0;
+      this.riggedAttackTimer = 0;
+      this.playerMoving = false;
+      this._updateRagdoll(dt);
+      return;
+    }
 
     if (this.isMegazord) {
       this.megazordTimer -= dt;
@@ -2908,6 +2843,16 @@ class SamuraiSimulatorGame {
       this._movePlayerBy(moveDir.x * travel, moveDir.z * travel);
 
       this.playerYaw = Math.atan2(moveDir.x, moveDir.z);
+    }
+
+    // A collision/fall may have started during this movement step; do not let the
+    // locomotion pose or the Red GLB mixer overwrite the physics-driven joints.
+    if (this.ragdollState) {
+      this.attackAnimTimer = 0;
+      this.riggedAttackTimer = 0;
+      this.playerMoving = false;
+      this._updateRagdoll(dt);
+      return;
     }
 
     this.playerRig.position.copy(this.playerPos);
