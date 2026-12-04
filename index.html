@@ -170,7 +170,7 @@
 
     <!-- Main Game HUD -->
     <div id="hud">
-      <!-- Top Row: Player Status + Wave / Controls -->
+      <!-- Top Row: Player Status + Free-Roam Controls -->
       <div class="hud-top">
         <div class="player-card" id="player-card">
           <div class="kanji-crest" id="hud-kanji-crest" title="Tap to Open Samuraizer Morpher">
@@ -198,12 +198,12 @@
           </div>
         </div>
 
-        <!-- Wave & Utility Toolbar -->
+        <!-- Free-roam Status & Utility Toolbar -->
         <div class="top-right-panel">
           <div class="wave-honor-row">
             <div class="wave-badge">
-              <span id="hud-wave-num">WAVE 1</span>
-              <small id="hud-enemies-left">6 Foes</small>
+              <span id="hud-wave-num">FREE ROAM</span>
+              <small id="hud-enemies-left">Explore freely</small>
             </div>
             <div class="honor-badge" title="Samurai Honor Points (Used to unlock Rangers & Disks)">
               <span class="honor-icon">誉</span>
@@ -228,7 +228,7 @@
               🔊
             </button>
             <button id="btn-unmorph-toggle" class="util-btn" type="button">🥋 Civilian / Morph</button>
-            <button id="btn-next-wave" class="util-btn" type="button">👹 Spawn Boss/Wave</button>
+            <button id="btn-next-wave" class="util-btn" type="button" hidden disabled aria-hidden="true">👹 Spawn Boss/Wave</button>
             <button id="btn-open-app-modal" class="util-btn accent-red" type="button">
               🚀 Publish / Code
             </button>
@@ -273,8 +273,7 @@
           <div class="joystick-hint">DRAG TO MOVE</div>
         </div>
 
-        <!-- Center Quick Actions (Civilian Unmorph / Spawn Wave / Heal) -->
-        <!-- Right Thumb Arcade Combat Buttons -->
+        <!-- Touch controls for exploration and combat -->
         <div class="action-cluster">
           <button id="btn-super-toggle" class="act-btn btn-super" type="button"><span class="btn-icon">✦</span><span class="btn-text">SUPER COAT</span></button>
           <button id="btn-megazord" class="act-btn btn-megazord" type="button">
