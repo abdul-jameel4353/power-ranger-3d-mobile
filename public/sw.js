@@ -1,4 +1,4 @@
-const CACHE_NAME = 'samurai-3d-sim-v8';
+const CACHE_NAME = 'samurai-3d-sim-v11';
 const ASSETS = [
   '/',
   '/index.html',
