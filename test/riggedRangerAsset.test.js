@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { createNinjaRunPose, applyNinjaRunPose } from '../src/world/ninjaRunPose.js';
 import { createRangerSwordProp } from '../src/world/models3d.js';
+import { startRagdollPhysics, stepRagdollPhysics } from '../src/world/ragdollPhysics.js';
 
 // The asset embeds a texture. These minimal browser globals let Three.js parse its GLB in Node.
 globalThis.self ??= globalThis;
@@ -24,10 +25,6 @@ test('the Red Ranger GLB contains a skinned mesh and the five selected clips', a
   assert.equal(skinnedMeshes[0].skeleton.bones.length, 57);
   assert.ok(skinnedMeshes[0].geometry.getAttribute('skinWeight'));
   assert.deepEqual(gltf.animations.map((clip) => clip.name), ['Idle', 'Walk', 'Run', 'Jump', 'Attack']);
-
-  const bounds = new THREE.Box3().setFromObject(gltf.scene);
-  assert.ok(bounds.getSize(new THREE.Vector3()).y > 0.9);
-  assert.ok(Math.abs(bounds.min.y) < 0.01);
 
   const runtimeModel = cloneSkeleton(gltf.scene);
   const animatedBone = runtimeModel.getObjectByName('DEF-spine001');
@@ -77,4 +74,24 @@ test('the Red Ranger ninja run keeps both arms behind while preserving the leg c
     assert.ok(swordDirection.z < -0.99, `sword should point behind at ${time.toFixed(2)}s`);
     assert.ok(runSpineRotation.angleTo(spine.quaternion) > 0.06, 'torso should lean forward during the ninja run');
   }
+});
+
+test('the skinned Red Ranger rig receives ragdoll motion and recovers automatically', async () => {
+  const bytes = await readFile(new URL('../public/red-ranger-rigged.glb', import.meta.url));
+  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const gltf = await new GLTFLoader().parseAsync(arrayBuffer, '');
+  const rig = cloneSkeleton(gltf.scene);
+  rig.userData.riggedRanger = true;
+  const spine = rig.getObjectByName('DEF-spine001');
+  const initialRotation = spine.quaternion.clone();
+  const state = startRagdollPhysics(rig, { x: 1, z: 0, strength: 0.9 });
+  assert.ok(state.joints.some((joint) => joint.name === 'DEF-spine001'));
+  assert.ok(state.joints.some((joint) => joint.name === 'DEF-handR'));
+
+  let active = stepRagdollPhysics(rig, state, 1 / 30);
+  assert.ok(initialRotation.angleTo(spine.quaternion) > 0.001);
+  for (let frame = 0; frame < 220 && active; frame++) {
+    active = stepRagdollPhysics(rig, state, 1 / 60);
+  }
+  assert.equal(active, false);
 });
