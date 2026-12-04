@@ -63,36 +63,168 @@ function createCityFloorTexture() {
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#181b24';
+  // Sunlit pale-stone plaza, with the broad, simple paving seen in the reference.
+  ctx.fillStyle = '#918f89';
   ctx.fillRect(0, 0, 512, 512);
-
-  // Plaza road markings
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-  ctx.lineWidth = 4;
-  for (let i = 0; i <= 512; i += 64) {
-    ctx.strokeRect(i, 0, 64, 512);
+  const tileColors = ['rgba(245,244,237,0.09)', 'rgba(49,55,61,0.035)'];
+  const tileSize = 64;
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      if ((row + col) % 2 === 0) {
+        ctx.fillStyle = tileColors[(row * 3 + col) % tileColors.length];
+        ctx.fillRect(col * tileSize, row * tileSize, tileSize, tileSize);
+      }
+    }
   }
 
-  // Crosswalk stripes
-  ctx.fillStyle = 'rgba(255,255,255,0.22)';
-  for (let i = 140; i <= 360; i += 32) {
-    ctx.fillRect(i, 30, 18, 70);
-    ctx.fillRect(i, 412, 18, 70);
+  // Quiet grout lines keep the ground readable without busy road markings.
+  ctx.strokeStyle = 'rgba(54,60,65,0.18)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += tileSize) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(512, i);
+    ctx.stroke();
   }
-
-  // Sanzu River glowing cracks in the center plaza
-  ctx.strokeStyle = 'rgba(213, 0, 249, 0.55)';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.arc(256, 256, 175, 0, Math.PI * 2);
-  ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
-function buildSingleStage(stageId = 'dojo') {
+function createCitySkyDome(radius = 148) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  sky.addColorStop(0, '#68a9e6');
+  sky.addColorStop(0.46, '#a6d4f3');
+  sky.addColorStop(0.78, '#d7eefa');
+  sky.addColorStop(1, '#f1f3eb');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Broad soft cloud bands: enough atmosphere, no expensive real-time post effects.
+  const clouds = [
+    [32, 120, 88, 15], [152, 94, 72, 13], [250, 132, 104, 16],
+    [390, 103, 90, 14], [492, 137, 72, 12], [78, 180, 115, 12],
+    [302, 186, 108, 13], [454, 175, 106, 13]
+  ];
+  for (const [x, y, width, height] of clouds) {
+    const gradient = ctx.createRadialGradient(x, y, 2, x, y, width);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.52)');
+    gradient.addColorStop(0.54, 'rgba(255,255,255,0.30)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.ellipse(x, y, width, height, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 24, 12),
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false
+    })
+  );
+  dome.name = 'city_daylight_sky';
+  dome.renderOrder = -10;
+  return dome;
+}
+
+function createCityBuildingTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#a9bbc5';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#8ea3af';
+  ctx.fillRect(0, 0, 256, 16);
+  ctx.fillRect(0, 240, 256, 16);
+  ctx.fillStyle = 'rgba(231,242,248,0.58)';
+  ctx.fillRect(16, 0, 8, 256);
+  ctx.fillRect(232, 0, 8, 256);
+
+  // Quiet, regular window bands read as a city skyline from the chase camera.
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 6; col++) {
+      const x = 33 + col * 37;
+      const y = 26 + row * 27;
+      ctx.fillStyle = row % 3 === 0 ? '#7595a9' : '#6f8998';
+      ctx.fillRect(x, y, 23, 14);
+      ctx.fillStyle = 'rgba(223,239,247,0.48)';
+      ctx.fillRect(x + 2, y + 2, 4, 10);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function addCityTrees(group) {
+  const count = 18;
+  const trunkGeometry = new THREE.CylinderGeometry(0.18, 0.28, 3.6, 6);
+  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x79604b, roughness: 0.9 });
+  const canopyGeometry = new THREE.SphereGeometry(1, 8, 6);
+  const canopyMaterial = new THREE.MeshStandardMaterial({ color: 0x5e9869, roughness: 0.92 });
+  const canopyHighlightMaterial = new THREE.MeshStandardMaterial({ color: 0x78a978, roughness: 0.9 });
+  const trunks = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, count);
+  const canopies = new THREE.InstancedMesh(canopyGeometry, canopyMaterial, count);
+  const canopyHighlights = new THREE.InstancedMesh(canopyGeometry, canopyHighlightMaterial, count);
+  const dummy = new THREE.Object3D();
+
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const radius = 35 + (i % 3) * 0.8;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const crownScale = 1.55 + (i % 3) * 0.12;
+
+    dummy.position.set(x, 1.8, z);
+    dummy.scale.set(1, 1 + (i % 2) * 0.06, 1);
+    dummy.rotation.set(0, angle, 0);
+    dummy.updateMatrix();
+    trunks.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x, 4.05, z);
+    dummy.scale.set(crownScale, crownScale * 0.75, crownScale * 0.92);
+    dummy.rotation.set(0, angle, 0);
+    dummy.updateMatrix();
+    canopies.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x - Math.cos(angle) * 0.52, 4.72, z - Math.sin(angle) * 0.52);
+    dummy.scale.set(crownScale * 0.68, crownScale * 0.58, crownScale * 0.7);
+    dummy.updateMatrix();
+    canopyHighlights.setMatrixAt(i, dummy.matrix);
+  }
+
+  trunks.instanceMatrix.needsUpdate = true;
+  canopies.instanceMatrix.needsUpdate = true;
+  canopyHighlights.instanceMatrix.needsUpdate = true;
+  trunks.computeBoundingSphere();
+  canopies.computeBoundingSphere();
+  canopyHighlights.computeBoundingSphere();
+  trunks.name = 'city_tree_trunks';
+  canopies.name = 'city_tree_canopies';
+  canopyHighlights.name = 'city_tree_sunlit_canopies';
+  group.add(trunks, canopies, canopyHighlights);
+}
+
+function buildSingleStage(stageId = 'dojo', includeCitySky = true) {
   const group = new THREE.Group();
   group.name = `stage_${stageId}`;
 
@@ -233,11 +365,17 @@ function buildSingleStage(stageId = 'dojo') {
       group.add(lantern);
     });
   } else {
-    // Stage 2: Panorama City Plaza (Sanzu Invasion)
+    // Stage 2: a bright, low-clutter city plaza inspired by the supplied mobile-game reference.
+    if (includeCitySky) {
+      const skyDome = createCitySkyDome();
+      skyDome.position.y = 0;
+      group.add(skyDome);
+    }
+
     const floorTex = createCityFloorTexture();
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(40, 64),
-      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.55, metalness: 0.2 })
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.86, metalness: 0.035 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -245,50 +383,51 @@ function buildSingleStage(stageId = 'dojo') {
 
     const outerAsphalt = new THREE.Mesh(
       new THREE.RingGeometry(39.8, 70, 64),
-      new THREE.MeshStandardMaterial({ color: 0x101218, roughness: 0.85 })
+      new THREE.MeshStandardMaterial({ color: 0x777f83, roughness: 0.92, metalness: 0.01 })
     );
     outerAsphalt.rotation.x = -Math.PI / 2;
     outerAsphalt.position.y = -0.02;
     group.add(outerAsphalt);
 
-    // Surrounding Panorama City Skyscrapers
-    const bldgMat = new THREE.MeshStandardMaterial({
-      color: 0x1c2536,
-      metalness: 0.65,
-      roughness: 0.3
-    });
-    const neonCyanMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
-    const neonMagentaMat = new THREE.MeshBasicMaterial({ color: 0xff2a8d });
+    // Distant, softly lit office blocks echo the city skyline while staying inexpensive.
+    const buildingTexture = createCityBuildingTexture();
+    const buildingMaterials = [
+      new THREE.MeshStandardMaterial({ map: buildingTexture, color: 0xffffff, roughness: 0.68, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ map: buildingTexture, color: 0xe8f0f2, roughness: 0.72, metalness: 0.035 }),
+      new THREE.MeshStandardMaterial({ map: buildingTexture, color: 0xd9e4ea, roughness: 0.7, metalness: 0.04 })
+    ];
 
-    for (let i = 0; i < 12; i++) {
-      const angle = (i / 12) * Math.PI * 2;
-      const dist = 39 + (i % 2) * 4;
-      const h = 14 + (i % 4) * 6;
-      const bldg = new THREE.Mesh(new THREE.BoxGeometry(7.5, h, 7.5), bldgMat);
-      bldg.position.set(Math.cos(angle) * dist, h / 2, Math.sin(angle) * dist);
-      bldg.lookAt(0, h / 2, 0);
-
-      const neonStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(6.2, 0.45, 0.2),
-        i % 2 === 0 ? neonCyanMat : neonMagentaMat
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2 + 0.08;
+      const dist = 43 + (i % 3) * 2.2;
+      const height = 13 + (i % 5) * 4.2;
+      const width = 7 + (i % 3) * 1.2;
+      const depth = 7 + ((i + 1) % 3) * 1.1;
+      const building = new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, depth),
+        buildingMaterials[i % buildingMaterials.length]
       );
-      neonStrip.position.set(0, h * 0.35, 3.8);
-      bldg.add(neonStrip);
-      group.add(bldg);
+      building.position.set(Math.cos(angle) * dist, height / 2, Math.sin(angle) * dist);
+      building.lookAt(0, height / 2, 0);
+      group.add(building);
     }
 
-    // Overhead Sanzu River Dimensional Rift Portal
+    // A green tree line softens the skyline. Instanced meshes keep this phone-friendly.
+    addCityTrees(group);
+
+    // Retain the invasion rift as a faint detail, not a dominant neon feature.
     const riftRing = new THREE.Mesh(
-      new THREE.RingGeometry(7, 13, 32),
+      new THREE.RingGeometry(5, 8.5, 32),
       new THREE.MeshBasicMaterial({
-        color: 0xd500f9,
+        color: 0xd8b8e8,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.45
+        opacity: 0.1,
+        depthWrite: false
       })
     );
     riftRing.rotation.x = Math.PI / 2;
-    riftRing.position.y = 22;
+    riftRing.position.y = 31;
     group.add(riftRing);
   }
 
@@ -298,6 +437,7 @@ function buildSingleStage(stageId = 'dojo') {
 function buildConnectedWorld() {
   const world = new THREE.Group();
   world.name = 'stage_world';
+  world.add(createCitySkyDome(230));
 
   // A low, continuous ground plane keeps the walk from the dojo gate to the city visible.
   const ground = new THREE.Mesh(
@@ -311,7 +451,7 @@ function buildConnectedWorld() {
 
   // Reuse the expanded standalone arenas as two districts in the continuous map.
   const dojo = buildSingleStage('dojo');
-  const city = buildSingleStage('city');
+  const city = buildSingleStage('city', false);
   city.position.z = 124;
   world.add(dojo, city);
 

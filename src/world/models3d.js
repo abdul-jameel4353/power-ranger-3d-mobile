@@ -117,18 +117,18 @@ export function createRangerRig(ranger, options = {}) {
 
   const primaryMat = new THREE.MeshStandardMaterial({
     color: ranger.suitHex,
-    roughness: 0.32,
-    metalness: ranger.id === 'gold' ? 0.72 : 0.25
+    roughness: ranger.id === 'gold' ? 0.25 : 0.26,
+    metalness: ranger.id === 'gold' ? 0.62 : 0.07
   });
   const blackMat = new THREE.MeshStandardMaterial({
     color: 0x141722,
-    roughness: 0.45,
-    metalness: 0.2
+    roughness: 0.38,
+    metalness: 0.1
   });
   const whiteMat = new THREE.MeshStandardMaterial({
     color: 0xf4f6fa,
-    roughness: 0.35,
-    metalness: 0.15
+    roughness: 0.3,
+    metalness: 0.06
   });
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xffcf33,
@@ -205,8 +205,8 @@ export function createRangerRig(ranger, options = {}) {
   const chestTex = createChestTexture(ranger, isSuper);
   const chestMat = new THREE.MeshStandardMaterial({
     map: chestTex,
-    roughness: 0.35,
-    metalness: 0.2
+    roughness: 0.3,
+    metalness: 0.08
   });
   const torso = new THREE.Mesh(
     redDesign
@@ -458,6 +458,58 @@ export function createRangerRig(ranger, options = {}) {
   };
 
   return root;
+}
+
+/** Build a standalone copy of the game's Spin Sword/Power Disk for a skinned hand bone. */
+export function createRangerSwordProp(ranger) {
+  const blackMat = new THREE.MeshStandardMaterial({ color: 0x141722, roughness: 0.45, metalness: 0.2 });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xffcf33,
+    roughness: 0.22,
+    metalness: 0.85,
+    emissive: 0x332200
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: ranger.glowHex,
+    emissive: ranger.glowHex,
+    emissiveIntensity: 0.9,
+    roughness: 0.2
+  });
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: ranger.glowHex,
+    emissiveIntensity: 0.45,
+    metalness: 0.9,
+    roughness: 0.1
+  });
+
+  const sword = new THREE.Group();
+  sword.name = 'rigged_red_spin_sword';
+  const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.34, 8), blackMat);
+  hilt.name = 'rigged_red_sword_hilt';
+  sword.add(hilt);
+
+  const powerDisk = new THREE.Group();
+  powerDisk.name = 'rigged_red_sword_power_disk';
+  powerDisk.position.set(0, 0.18, 0);
+  const diskCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 16), goldMat);
+  diskCyl.rotation.z = Math.PI / 2;
+  const diskInner = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.045, 12), glowMat);
+  diskInner.rotation.z = Math.PI / 2;
+  powerDisk.add(diskCyl, diskInner);
+  sword.add(powerDisk);
+
+  const bladeLength = 1.32;
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, bladeLength, 0.03), bladeMat);
+  blade.name = 'rigged_red_sword_blade';
+  blade.position.y = 0.22 + bladeLength / 2;
+  sword.add(blade);
+
+  const swordTip = new THREE.Object3D();
+  swordTip.name = 'rigged_red_sword_tip';
+  swordTip.position.set(0, 0.22 + bladeLength, 0);
+  sword.add(swordTip);
+  return sword;
 }
 
 export function createMegazordRig() {
