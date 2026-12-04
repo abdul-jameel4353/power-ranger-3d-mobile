@@ -4,9 +4,10 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { App } from '@capacitor/app';
 import { RANGERS, POWER_DISKS, WAVE_DEFINITIONS, STORE_SAFE_NAMES } from './data/rangers.js';
 import { sound } from './audio/soundEngine.js';
-import { createRangerRig, createMegazordRig, createEnemyRig } from './world/models3d.js';
+import { createRangerRig, createRangerSwordProp, createMegazordRig, createEnemyRig } from './world/models3d.js';
 import { buildStage, STAGE_BOUNDS } from './world/stages3d.js';
 import { getDojoWalkHeight, moveOnStage } from './world/dojoTraversal.js';
+import { createNinjaRunPose, applyNinjaRunPose } from './world/ninjaRunPose.js';
 import { KanjiDrawer } from './ui/kanjiDrawer.js';
 
 // Register Service Worker for PWA installability
@@ -20,6 +21,8 @@ const SAVE_KEY = 'pr_samurai_3d_save_v1';
 const RIGGED_RED_RANGER_URL = '/red-ranger-rigged.glb';
 const RIGGED_RED_RANGER_HEIGHT = 2.35;
 const RIGGED_RED_RANGER_FACING_OFFSET = 0;
+const RIGGED_ATTACK_ANIMATION_RATE = 1.35;
+const RIGGED_RUN_INPUT_THRESHOLD = 0.86;
 const DEFAULT_SETTINGS = {
   quality: 'high', volume: 0.8, cameraSensitivity: 0.0075,
   controlSensitivity: 1, language: 'en'
@@ -33,11 +36,11 @@ const STAGE_INFO = {
   },
   city: {
     label: '🌆 Panorama City', kanji: '川', title: 'PANORAMA CITY PLAZA',
-    subtitle: 'Sanzu River Invasion Zone', background: 0x0f1020, particleColor: 0xd500f9
+    subtitle: 'Sanzu River Invasion Zone', background: 0x9ac9e9, particleColor: 0xffead8
   },
   world: {
     label: '🌸 Sakura Trail', kanji: '道', title: 'SAKURA TRAIL — CONNECTED WORLD',
-    subtitle: 'Walk from Shiba Dojo to Panorama City', background: 0x16121e, particleColor: 0xffa8cf
+    subtitle: 'Walk from Shiba Dojo to Panorama City', background: 0x9ac9e9, particleColor: 0xffa8cf
   }
 };
 
@@ -176,8 +179,16 @@ class SamuraiSimulatorGame {
 
     // Camera orbit angles
     this.camYaw = 0;
-    this.camPitch = 0.42;
-    this.camDist = 9.2;
+    this.camPitch = 0.32;
+    this.camDist = 6.4;
+    this.cameraDesiredPosition = new THREE.Vector3();
+    this.cameraManualTimer = 0;
+    this.playerMoving = false;
+    this.playerVisualYaw = this.playerYaw;
+    this.isMobileRenderer = false;
+    this.maxRenderPixelRatio = 1;
+    this.currentRenderPixelRatio = 1;
+    this.renderPerf = { elapsed: 0, frames: 0, slowSamples: 0, smoothSamples: 0 };
 
     // Wave & Enemies
     this.currentWaveIndex = 0;
@@ -197,10 +208,12 @@ class SamuraiSimulatorGame {
     this.redRangerTemplate = null;
     this.redRangerAnimations = [];
     this.redRangerPromise = null;
+    this.redRangerSwordTemplate = createRangerSwordProp(RANGERS.find((ranger) => ranger.id === 'red'));
     this.playerAnimationMixer = null;
     this.playerAnimationActions = Object.create(null);
     this.playerAnimationName = null;
     this.riggedAttackTimer = 0;
+    this.riggedNinjaRunPose = null;
 
     this._initThree();
     this.redRangerPromise = this._loadRiggedRedRanger();
@@ -334,18 +347,32 @@ class SamuraiSimulatorGame {
       55,
       window.innerWidth / window.innerHeight,
       0.1,
-      160
+      260
     );
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.isMobileRenderer = Boolean(
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints || 0) > 0 ||
+      window.innerWidth <= 820
+    );
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isMobileRenderer,
+      powerPreference: 'high-performance'
+    });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    const devicePixelRatio = window.devicePixelRatio || 1;
+    this.maxRenderPixelRatio = Math.min(devicePixelRatio, this.isMobileRenderer ? 1.25 : 1.65);
+    this.currentRenderPixelRatio = this.maxRenderPixelRatio;
+    this.renderer.setPixelRatio(this.currentRenderPixelRatio);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     // Lighting
     const hemiLight = new THREE.HemisphereLight(0xffeedd, 0x222638, 1.15);
+    this.hemiLight = hemiLight;
     this.scene.add(hemiLight);
 
     const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.45);
@@ -529,14 +556,53 @@ class SamuraiSimulatorGame {
   _applySettings() {
     if (this.renderer) {
       const high = this.settings?.quality !== 'low';
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 1.65 : 1));
-      this.renderer.shadowMap.enabled = high;
+      const pixelRatioCap = this.isMobileRenderer
+        ? (high ? 1.25 : 0.9)
+        : (high ? 1.65 : 1);
+      this.maxRenderPixelRatio = Math.min(window.devicePixelRatio || 1, pixelRatioCap);
+      this.currentRenderPixelRatio = this.maxRenderPixelRatio;
+      this.renderer.setPixelRatio(this.currentRenderPixelRatio);
+      // Mobile GPUs spend a disproportionate amount of time on soft-shadow maps.
+      this.renderer.shadowMap.enabled = high && !this.isMobileRenderer;
       this.renderer.shadowMap.needsUpdate = true;
+      this.renderPerf = { elapsed: 0, frames: 0, slowSamples: 0, smoothSamples: 0 };
     }
     sound.setVolume?.(this.settings?.volume ?? DEFAULT_SETTINGS.volume);
     if (this.introAudio) {
       this.introAudio.volume = this.settings?.volume ?? DEFAULT_SETTINGS.volume;
       this.introAudio.muted = sound.muted;
+    }
+  }
+
+  _adaptRenderQuality(frameSeconds) {
+    if (!this.renderer || !Number.isFinite(frameSeconds) || frameSeconds <= 0) return;
+    const perf = this.renderPerf;
+    perf.elapsed += Math.min(frameSeconds, 0.1);
+    perf.frames += 1;
+    if (perf.elapsed < 1.5) return;
+
+    const averageFps = perf.frames / perf.elapsed;
+    perf.elapsed = 0;
+    perf.frames = 0;
+    if (averageFps < 38) {
+      perf.slowSamples += 1;
+      perf.smoothSamples = 0;
+      const nextRatio = Math.max(0.8, this.currentRenderPixelRatio - 0.1);
+      if (nextRatio < this.currentRenderPixelRatio) {
+        this.currentRenderPixelRatio = nextRatio;
+        this.renderer.setPixelRatio(nextRatio);
+      }
+    } else if (averageFps > 50) {
+      perf.smoothSamples += 1;
+      perf.slowSamples = 0;
+      if (perf.smoothSamples >= 3 && this.currentRenderPixelRatio < this.maxRenderPixelRatio) {
+        this.currentRenderPixelRatio = Math.min(this.maxRenderPixelRatio, this.currentRenderPixelRatio + 0.05);
+        this.renderer.setPixelRatio(this.currentRenderPixelRatio);
+        perf.smoothSamples = 0;
+      }
+    } else {
+      perf.slowSamples = 0;
+      perf.smoothSamples = 0;
     }
   }
 
@@ -750,9 +816,11 @@ class SamuraiSimulatorGame {
     this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera.fov = 55;
     this.camera.updateProjectionMatrix();
-    this.camYaw = 0;
-    this.camPitch = 0.42;
-    this.camDist = 9.2;
+    this.camYaw = this.playerYaw - Math.PI;
+    this.camPitch = 0.32;
+    this.camDist = window.innerHeight > window.innerWidth ? 6.8 : 6.2;
+    this.cameraManualTimer = 0;
+    this.playerMoving = false;
     this._updateCamera(0);
   }
 
@@ -813,7 +881,8 @@ class SamuraiSimulatorGame {
   }
 
   _setGameplayFog() {
-    if (this.scene?.fog) this.scene.fog.density = this.stageId === 'world' ? 0.005 : 0.015;
+    if (!this.scene?.fog) return;
+    this.scene.fog.density = this.stageId === 'dojo' ? 0.015 : 0.006;
   }
 
   _loadStage(stageId) {
@@ -835,6 +904,16 @@ class SamuraiSimulatorGame {
     }
     this.scene.background.setHex(stageInfo.background);
     this.scene.fog.color.setHex(stageInfo.background);
+    const daylightStage = this.stageId !== 'dojo';
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(daylightStage ? 0xe5f3ff : 0xffeedd);
+      this.hemiLight.groundColor.setHex(daylightStage ? 0x697361 : 0x222638);
+      this.hemiLight.intensity = daylightStage ? 1.35 : 1.15;
+    }
+    if (this.directionalLight) {
+      this.directionalLight.color.setHex(daylightStage ? 0xfff5e5 : 0xfff4e0);
+      this.directionalLight.intensity = daylightStage ? 1.85 : 1.45;
+    }
     this._setGameplayFog();
 
     // Rebuild ambient sakura petals or Sanzu embers; spread them across larger maps.
@@ -854,10 +933,13 @@ class SamuraiSimulatorGame {
       color: stageInfo.particleColor,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.75
+      opacity: this.stageId === 'city' ? 0.24 : 0.75
     });
 
-    for (let i = 0; i < 45; i++) {
+    const particleCount = this.stageId === 'city'
+      ? (this.isMobileRenderer ? 10 : 16)
+      : (this.isMobileRenderer ? 24 : 45);
+    for (let i = 0; i < particleCount; i++) {
       const mesh = new THREE.Mesh(pGeo, pMat);
       mesh.position.set(
         particleBounds.minX + Math.random() * (particleBounds.maxX - particleBounds.minX),
@@ -1113,10 +1195,39 @@ class SamuraiSimulatorGame {
     model.userData.riggedRanger = true;
     model.userData.baseScale = scale;
     model.userData.facingYawOffset = RIGGED_RED_RANGER_FACING_OFFSET;
+    model.updateMatrixWorld(true);
+    const rightHand = model.getObjectByName('DEF-handR') || model.getObjectByName('DEF-hand.R');
+    if (rightHand && this.redRangerSwordTemplate) {
+      const sword = this.redRangerSwordTemplate.clone(true);
+      const handWorldRotation = rightHand.getWorldQuaternion(new THREE.Quaternion());
+      const modelWorldRotation = model.getWorldQuaternion(new THREE.Quaternion());
+      const swordForwardRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+      const targetSwordWorldRotation = modelWorldRotation.clone().multiply(swordForwardRotation);
+      sword.quaternion.copy(handWorldRotation.invert().multiply(targetSwordWorldRotation));
+      sword.scale.setScalar(1 / scale);
+      rightHand.add(sword);
+      model.userData.riggedWeapon = {
+        root: sword,
+        powerDisk: sword.getObjectByName('rigged_red_sword_power_disk')
+      };
+    } else {
+      console.warn('[Samurai 3D] Red Ranger right-hand bone was not found; sword prop was not attached.');
+    }
     model.traverse((object) => {
       if (!object.isMesh) return;
       object.castShadow = true;
       object.receiveShadow = true;
+      if (object.isSkinnedMesh) {
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          if (!material?.isMeshStandardMaterial) continue;
+          // A soft satin highlight closer to the supplied suit reference, without
+          // adding a costly extra physical-material layer on mobile.
+          material.roughness = 0.48;
+          material.metalness = 0.05;
+          material.needsUpdate = true;
+        }
+      }
     });
 
     this.playerAnimationMixer = new THREE.AnimationMixer(model);
@@ -1128,6 +1239,13 @@ class SamuraiSimulatorGame {
       action.clampWhenFinished = !repeats;
       this.playerAnimationActions[clip.name] = action;
     }
+
+    // Keep both arms swept behind the torso in a ninja-style sprint while the legs
+    // continue the GLB's original Run cycle.
+    this.riggedNinjaRunPose = createNinjaRunPose(
+      this.redRangerAnimations.find((clip) => clip.name === 'Run')
+    );
+
     this.playerAnimationName = null;
     this.riggedAttackTimer = 0;
     this._setPlayerAnimation('Idle', true);
@@ -1142,10 +1260,10 @@ class SamuraiSimulatorGame {
     const current = this.playerAnimationActions[this.playerAnimationName];
     next.reset();
     next.enabled = true;
-    next.setEffectiveTimeScale(1);
+    next.setEffectiveTimeScale(name === 'Attack' ? RIGGED_ATTACK_ANIMATION_RATE : 1);
     next.setEffectiveWeight(1);
     next.play();
-    if (current && current !== next) current.crossFadeTo(next, 0.16, false);
+    if (current && current !== next) current.crossFadeTo(next, name === 'Attack' ? 0.12 : 0.18, false);
     this.playerAnimationName = name;
     return true;
   }
@@ -1154,14 +1272,24 @@ class SamuraiSimulatorGame {
     if (!this.playerRig?.userData.riggedRanger) return false;
     const attack = this.playerAnimationActions.Attack;
     if (!attack) return false;
-    this.riggedAttackTimer = attack.getClip().duration;
+    this.riggedAttackTimer = attack.getClip().duration / RIGGED_ATTACK_ANIMATION_RATE;
     this._setPlayerAnimation('Attack', true);
     return true;
   }
 
-  _applyPlayerRigYaw() {
+  _applyPlayerRigYaw(dt = 0) {
     if (!this.playerRig) return;
-    this.playerRig.rotation.y = this.playerYaw + (this.playerRig.userData.facingYawOffset || 0);
+    const targetYaw = this.playerYaw + (this.playerRig.userData.facingYawOffset || 0);
+    if (!Number.isFinite(this.playerVisualYaw) || dt <= 0) {
+      this.playerVisualYaw = targetYaw;
+    } else {
+      const difference = Math.atan2(
+        Math.sin(targetYaw - this.playerVisualYaw),
+        Math.cos(targetYaw - this.playerVisualYaw)
+      );
+      this.playerVisualYaw += difference * (1 - Math.exp(-10 * dt));
+    }
+    this.playerRig.rotation.y = this.playerVisualYaw;
   }
 
   _updateRiggedRedAnimation(dt, inputMag) {
@@ -1172,10 +1300,21 @@ class SamuraiSimulatorGame {
       : this.dashTimer > 0
         ? 'Run'
         : inputMag > 0.1
-          ? (inputMag >= 0.72 ? 'Run' : 'Walk')
+          ? (inputMag >= RIGGED_RUN_INPUT_THRESHOLD ? 'Run' : 'Walk')
           : 'Idle';
     this._setPlayerAnimation(animation);
     this.playerAnimationMixer.update(dt);
+    this._applyRiggedNinjaRunPose();
+  }
+
+  _applyRiggedNinjaRunPose() {
+    const runAction = this.playerAnimationActions?.Run;
+    if (!this.playerRig?.userData.riggedRanger || !runAction || !this.riggedNinjaRunPose) return;
+    applyNinjaRunPose(
+      this.playerRig,
+      this.riggedNinjaRunPose,
+      runAction.getEffectiveWeight()
+    );
   }
 
   _rebuildPlayerModel() {
@@ -1187,6 +1326,7 @@ class SamuraiSimulatorGame {
     this.playerAnimationActions = Object.create(null);
     this.playerAnimationName = null;
     this.riggedAttackTimer = 0;
+    this.riggedNinjaRunPose = null;
 
     if (this.playerRig) this.scene.remove(this.playerRig);
     if (this.isMegazord) {
@@ -1289,6 +1429,7 @@ class SamuraiSimulatorGame {
         const sensitivity = this.settings?.cameraSensitivity ?? DEFAULT_SETTINGS.cameraSensitivity;
         this.camYaw -= dx * sensitivity;
         this.camPitch = Math.max(0.18, Math.min(1.05, this.camPitch + dy * sensitivity * 0.73));
+        if (Math.abs(dx) + Math.abs(dy) > 1) this.cameraManualTimer = 4;
       }
     });
 
@@ -1892,7 +2033,6 @@ class SamuraiSimulatorGame {
       const dx = nearest.pos.x - this.playerPos.x;
       const dz = nearest.pos.z - this.playerPos.z;
       this.playerYaw = Math.atan2(dx, dz);
-      this._applyPlayerRigYaw();
     }
 
     // Small forward lunge on slash
@@ -1957,7 +2097,6 @@ class SamuraiSimulatorGame {
         nearest.pos.x - this.playerPos.x,
         nearest.pos.z - this.playerPos.z
       );
-      this._applyPlayerRigYaw();
     }
 
     const forward = new THREE.Vector3(
@@ -2556,8 +2695,10 @@ class SamuraiSimulatorGame {
   // =========================================================
 
   _animate(now) {
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const frameSeconds = Math.max(0, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.05, frameSeconds);
     this.lastTime = now;
+    this._adaptRenderQuality(frameSeconds);
 
     if (this.menuSceneActive) {
       this._updateMainMenuScene(dt, now * 0.001);
@@ -2728,7 +2869,13 @@ class SamuraiSimulatorGame {
     if (this.keys['KeyD'] || this.keys['ArrowRight']) mx = 1;
 
     const inputMag = Math.min(1, Math.hypot(mx, my));
+    this.playerMoving = inputMag > 0.08 || this.dashTimer > 0;
     const parts = this.playerRig?.userData?.parts;
+    const riggedPowerDisk = this.playerRig?.userData?.riggedWeapon?.powerDisk;
+    if (riggedPowerDisk) {
+      this.diskSpinVelocity = Math.max(1.5, this.diskSpinVelocity * 0.94);
+      riggedPowerDisk.rotation.y += this.diskSpinVelocity * dt;
+    }
 
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
@@ -2764,7 +2911,7 @@ class SamuraiSimulatorGame {
     }
 
     this.playerRig.position.copy(this.playerPos);
-    this._applyPlayerRigYaw();
+    this._applyPlayerRigYaw(dt);
 
     // Procedural Limb & Sword Animations
     if (parts) {
@@ -2938,15 +3085,27 @@ class SamuraiSimulatorGame {
     }
   }
 
-  _updateCamera() {
+  _updateCamera(dt = 0) {
+    const delta = Math.max(0, dt);
     const targetDist = this.isMegazord ? 14.5 : this.camDist;
-    const lookHeight = this.isMegazord ? 3.8 : 1.7;
+    const lookHeight = this.isMegazord ? 3.8 : 1.35;
+
+    if (this.cameraManualTimer > 0) {
+      this.cameraManualTimer = Math.max(0, this.cameraManualTimer - delta);
+    }
+    // Keep a third-person chase view behind the Ranger when movement stops. During
+    // movement we hold the orbit steady so camera-relative joystick input won't spiral.
+    if (!this.playerMoving && this.cameraManualTimer <= 0) {
+      const visibleYaw = this.playerRig?.rotation.y ?? this.playerYaw;
+      const targetYaw = visibleYaw - Math.PI;
+      const difference = Math.atan2(Math.sin(targetYaw - this.camYaw), Math.cos(targetYaw - this.camYaw));
+      this.camYaw += difference * (delta > 0 ? 1 - Math.exp(-3.6 * delta) : 1);
+    }
 
     const offsetX = Math.sin(this.camYaw) * Math.cos(this.camPitch) * targetDist;
     const offsetY = Math.sin(this.camPitch) * targetDist;
     const offsetZ = Math.cos(this.camYaw) * Math.cos(this.camPitch) * targetDist;
-
-    const desiredPos = new THREE.Vector3(
+    const desiredPos = this.cameraDesiredPosition.set(
       this.playerPos.x + offsetX,
       this.playerPos.y + lookHeight + offsetY,
       this.playerPos.z + offsetZ
@@ -2958,7 +3117,11 @@ class SamuraiSimulatorGame {
       this.directionalLight.target.position.set(this.playerPos.x, 0, this.playerPos.z);
     }
 
-    this.camera.position.lerp(desiredPos, 0.18);
+    if (delta > 0) {
+      this.camera.position.lerp(desiredPos, 1 - Math.exp(-12 * delta));
+    } else {
+      this.camera.position.copy(desiredPos);
+    }
     this.camera.lookAt(
       this.playerPos.x,
       this.playerPos.y + lookHeight,
